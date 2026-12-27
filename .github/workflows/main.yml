@@ -40,6 +40,7 @@ jobs:
           sed -i 's/title = My Application/title = Art of War/g' buildozer.spec
           sed -i 's/package.name = myapp/package.name = artofwar/g' buildozer.spec
           sed -i 's/package.domain = org.test/package.domain = ru.paseka.app/g' buildozer.spec
+          sed -i 's/fullscreen = 1/fullscreen = 0/g' buildozer.spec
           sed -i 's/android.archs = arm64-v8a, armeabi-v7a/android.archs = arm64-v8a/g' buildozer.spec
           sed -i 's/#.*android.ndk = .*/android.ndk = 25b/g' buildozer.spec
           sed -i 's/#.*android.build_tools = .*/android.build_tools = 34.0.0/g' buildozer.spec
