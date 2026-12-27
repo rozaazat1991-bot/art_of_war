@@ -1,4 +1,4 @@
-name: Build Art of War APK and EXE
+name: Build Art of War APK
 
 on:
   push:
@@ -6,45 +6,51 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-android:
+  build:
     runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-      - name: Install Buildozer and Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-          pip3 install --upgrade pip
-          pip3 install buildozer==1.5.0 cython==0.29.33 virtualenv
-      - name: Build APK
-        run: buildozer -v android debug
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: art-of-war-apk
-          path: bin/*.apk
 
-  build-exe:
-    runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Set up Python 3.10
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - name: Install Kivy and PyInstaller
+
+      - name: Install system dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install --only-binary=:all: kivy==2.3.0 pyinstaller
-      - name: Build Windows EXE
-        run: pyinstaller --onefile --windowed --name "ArtOfWar" main.py
-      - name: Upload EXE
+          sudo apt-get update
+          sudo apt-get install -y python3-pip build-essential git python3 python3-dev libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev libportmidi-dev libswscale-dev libavformat-dev libavcodec-dev zlib1g-dev libgstreamer1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good autoconf automake libtool pkg-config cmake libffi-dev libssl-dev unzip zip openjdk-17-jdk
+
+      - name: Install Buildozer, Cython and Pillow
+        run: |
+          pip install --upgrade pip setuptools wheel
+          pip install "buildozer==1.5.0" "cython==0.29.36" "pillow"
+
+      - name: Prepare and Build APK
+        run: |
+          buildozer init
+          sed -i 's/title = My Application/title = Art of War/g' buildozer.spec
+          sed -i 's/package.name = myapp/package.name = artofwar/g' buildozer.spec
+          sed -i 's/package.domain = org.test/package.domain = ru.paseka.app/g' buildozer.spec
+          sed -i 's/#android.archs = arm64-v8a, armeabi-v7a/android.archs = arm64-v8a/g' buildozer.spec
+          sed -i 's/#android.ndk = 25b/android.ndk = 25b/g' buildozer.spec
+          sed -i 's/#android.build_tools = .*/android.build_tools = 33.0.0/g' buildozer.spec
+          sed -i 's/#android.api = 34/android.api = 34/g' buildozer.spec
+          sed -i 's/#android.accept_sdk_license = False/android.accept_sdk_license = True/g' buildozer.spec
+          buildozer -v android debug
+
+      - name: Upload Artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: art-of-war-exe
-          path: dist/ArtOfWar.exe
+          name: art-of-war-apk
+          path: bin/*.apk
           
