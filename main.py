@@ -1011,7 +1011,8 @@ class BattleField(Widget):
                         Color(0.65, 0.67, 0.68, 1)
                         Ellipse(pos=(e.x - r * 0.05, e.y - r * 0.55), size=(r * 1.05, r * 0.95))
                         Color(0.22, 0.23, 0.24, 1)
-                        Line(circle=(e.x + r * 0.48, e.y - r * 0.1), width=1.4)
+                        Line(circle=(e.x + r * 0.48, e.y - r * 0.1, r * 0.52), width=1.4)
+                        
                         # Переходный туннель
                         Color(0.52, 0.54, 0.56, 1)
                         Rectangle(pos=(e.x - r * 0.55, e.y - r * 0.22), size=(r * 0.85, r * 0.36))
