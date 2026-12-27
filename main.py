@@ -9,6 +9,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.widget import Widget
+from kivy.utils import platform
 
 Window.clearcolor = (0.12, 0.15, 0.12, 1)
 
@@ -73,6 +74,11 @@ class BattleField(Widget):
         self.game_over = None
         self.initialized = False
 
+        # Режим установки турели и рамка выделения
+        self.placing_turret = False
+        self.drag_start = None
+        self.drag_current = None
+
         self.bind(size=self.on_resize)
         Clock.schedule_interval(self.update, 1.0 / 30.0)
 
@@ -88,22 +94,25 @@ class BattleField(Widget):
         self.player_money = 350
         self.enemy_money = 350
         self.game_over = None
+        self.placing_turret = False
+        self.drag_start = None
+        self.drag_current = None
 
         w, h = self.width, self.height
         self.oil_spots = [
-            (w * 0.25, h * 0.24),
-            (w * 0.75, h * 0.76),
-            (w * 0.22, h * 0.72),
-            (w * 0.78, h * 0.28),
+            (self.x + w * 0.25, self.y + h * 0.24),
+            (self.x + w * 0.75, self.y + h * 0.76),
+            (self.x + w * 0.22, self.y + h * 0.72),
+            (self.x + w * 0.78, self.y + h * 0.28),
         ]
 
-        self.entities.append(Entity("player", "hq", w * 0.5, dp(65), is_building=True))
-        self.entities.append(Entity("enemy", "hq", w * 0.5, h - dp(65), is_building=True))
-        self.entities.append(Entity("player", "light_tank", w * 0.42, dp(135)))
-        self.entities.append(Entity("player", "infantry", w * 0.52, dp(135)))
-        self.entities.append(Entity("player", "infantry", w * 0.58, dp(135)))
-        self.entities.append(Entity("enemy", "light_tank", w * 0.50, h - dp(135)))
-        self.entities.append(Entity("enemy", "infantry", w * 0.42, h - dp(135)))
+        self.entities.append(Entity("player", "hq", self.center_x, self.y + dp(62), is_building=True))
+        self.entities.append(Entity("enemy", "hq", self.center_x, self.top - dp(62), is_building=True))
+        self.entities.append(Entity("player", "light_tank", self.center_x - dp(35), self.y + dp(130)))
+        self.entities.append(Entity("player", "infantry", self.center_x + dp(15), self.y + dp(130)))
+        self.entities.append(Entity("player", "infantry", self.center_x + dp(40), self.y + dp(130)))
+        self.entities.append(Entity("enemy", "light_tank", self.center_x, self.top - dp(130)))
+        self.entities.append(Entity("enemy", "infantry", self.center_x - dp(35), self.top - dp(130)))
 
     def spawn_unit(self, team, kind):
         if self.game_over:
@@ -116,13 +125,8 @@ class BattleField(Widget):
             hq = self.get_hq("player")
             if not hq:
                 return False
-            if kind == "turret":
-                ang = random.uniform(0.3, 2.8)
-                sx = max(dp(30), min(self.width - dp(30), hq.x + math.cos(ang) * dp(75)))
-                sy = max(dp(30), min(self.height - dp(30), hq.y + math.sin(ang) * dp(75)))
-            else:
-                sx = hq.x + random.uniform(-dp(55), dp(55))
-                sy = hq.y + dp(55)
+            sx = hq.x + random.uniform(-dp(55), dp(55))
+            sy = hq.y + dp(55)
             u = Entity("player", kind, sx, sy)
             u.selected = True
             self.entities.append(u)
@@ -139,6 +143,15 @@ class BattleField(Widget):
             self.entities.append(Entity("enemy", kind, sx, sy))
             return True
 
+    def toggle_turret_placement(self):
+        if self.game_over:
+            return
+        if self.placing_turret:
+            self.placing_turret = False
+        elif self.player_money >= UNIT_SPECS["turret"]["cost"]:
+            self.placing_turret = True
+        self.hud_callback(self.player_money, self.game_over, self.placing_turret)
+
     def build_oil_derrick(self):
         if self.game_over or self.player_money < 200:
             return False
@@ -151,6 +164,7 @@ class BattleField(Widget):
         return False
 
     def select_all_player_units(self):
+        self.placing_turret = False
         for e in self.entities:
             if e.team == "player" and not e.is_building and e.kind != "turret":
                 e.selected = True
@@ -169,6 +183,60 @@ class BattleField(Widget):
             return True
 
         tx, ty = touch.x, touch.y
+
+        # Если включён режим постройки турели в выбранную точку
+        if self.placing_turret:
+            cost = UNIT_SPECS["turret"]["cost"]
+            if self.player_money >= cost:
+                blocked = any(math.hypot(e.x - tx, e.y - ty) < e.radius + dp(18) for e in self.entities)
+                if not blocked:
+                    self.player_money -= cost
+                    px = max(self.x + dp(22), min(self.right - dp(22), tx))
+                    py = max(self.y + dp(22), min(self.top - dp(22), ty))
+                    self.entities.append(Entity("player", "turret", px, py))
+                    self.placing_turret = False
+                    self.hud_callback(self.player_money, self.game_over, self.placing_turret)
+            else:
+                self.placing_turret = False
+            return True
+
+        self.drag_start = (tx, ty)
+        self.drag_current = (tx, ty)
+        return True
+
+    def on_touch_move(self, touch):
+        if self.drag_start and self.collide_point(*touch.pos):
+            self.drag_current = (touch.x, touch.y)
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if not self.drag_start:
+            return super().on_touch_up(touch)
+
+        sx, sy = self.drag_start
+        ex, ey = touch.x, touch.y
+        self.drag_start = None
+        self.drag_current = None
+
+        # Если провели пальцем/мышью рамку (> 18 dp) — выделяем все свои войска внутри рамки
+        if math.hypot(ex - sx, ey - sy) > dp(18):
+            min_x, max_x = min(sx, ex), max(sx, ex)
+            min_y, max_y = min(sy, ey), max(sy, ey)
+            found = []
+            for e in self.entities:
+                if e.team == "player" and not e.is_building and e.kind != "turret":
+                    if min_x <= e.x <= max_x and min_y <= e.y <= max_y:
+                        found.append(e)
+            if found:
+                for other in self.entities:
+                    other.selected = False
+                for u in found:
+                    u.selected = True
+            return True
+
+        # Одиночный клик: проверка атаки по врагу
+        tx, ty = ex, ey
         clicked_enemy = None
         for e in self.entities:
             if e.team == "enemy" and math.hypot(e.x - tx, e.y - ty) <= e.radius + dp(14):
@@ -176,15 +244,16 @@ class BattleField(Widget):
                 break
 
         if clicked_enemy:
-            selected_units = [u for u in self.entities if u.team == "player" and u.selected and not u.is_building]
+            selected_units = [u for u in self.entities if u.team == "player" and u.selected and not u.is_building and u.kind != "turret"]
             if not selected_units:
                 self.select_all_player_units()
-                selected_units = [u for u in self.entities if u.team == "player" and u.selected and not u.is_building]
+                selected_units = [u for u in self.entities if u.team == "player" and u.selected and not u.is_building and u.kind != "turret"]
             for u in selected_units:
                 u.attack_target = clicked_enemy
                 u.has_move_order = False
             return True
 
+        # Одиночный клик по своему юниту — выделение
         for e in self.entities:
             if e.team == "player" and not e.is_building and e.kind != "turret":
                 if math.hypot(e.x - tx, e.y - ty) <= e.radius + dp(14):
@@ -193,14 +262,15 @@ class BattleField(Widget):
                     e.selected = True
                     return True
 
+        # Иначе — движение выделенных войск в точку
         selected_units = [u for u in self.entities if u.team == "player" and u.selected and not u.is_building and u.kind != "turret"]
         if selected_units:
             count = len(selected_units)
             for idx, u in enumerate(selected_units):
                 angle = (2 * math.pi * idx) / max(1, count)
                 spread = dp(18) if count > 1 else 0
-                u.target_x = max(dp(20), min(self.width - dp(20), tx + math.cos(angle) * spread))
-                u.target_y = max(dp(20), min(self.height - dp(20), ty + math.sin(angle) * spread))
+                u.target_x = max(self.x + dp(20), min(self.right - dp(20), tx + math.cos(angle) * spread))
+                u.target_y = max(self.y + dp(20), min(self.top - dp(20), ty + math.sin(angle) * spread))
                 u.has_move_order = True
                 u.attack_target = None
         return True
@@ -309,7 +379,7 @@ class BattleField(Widget):
         elif not self.get_hq("player"):
             self.game_over = "ПОРАЖЕНИЕ! Ваш штаб разрушен.\nНажмите на экран, чтобы начать заново."
 
-        self.hud_callback(self.player_money, self.game_over)
+        self.hud_callback(self.player_money, self.game_over, self.placing_turret)
         self.draw_scene()
 
     def draw_scene(self):
@@ -386,13 +456,29 @@ class BattleField(Widget):
                 Color(1.0, 0.55, 0.1, timer * 2.5)
                 Ellipse(pos=(ex - rad, ey - rad), size=(rad * 2, rad * 2))
 
+            # Зелёная тактическая рамка выделения
+            if self.drag_start and self.drag_current:
+                sx, sy = self.drag_start
+                cx, cy = self.drag_current
+                if math.hypot(cx - sx, cy - sy) > dp(10):
+                    rx, ry = min(sx, cx), min(sy, cy)
+                    rw, rh = abs(cx - sx), abs(cy - sy)
+                    Color(0.2, 0.95, 0.35, 0.18)
+                    Rectangle(pos=(rx, ry), size=(rw, rh))
+                    Color(0.2, 0.95, 0.35, 0.95)
+                    Line(rectangle=(rx, ry, rw, rh), width=1.6)
+
 class ArtOfWarApp(App):
     def build(self):
         self.title = "Art of War: Battle"
-        root = BoxLayout(orientation="vertical")
+        is_android = platform == "android"
+        top_pad = dp(26) if is_android else dp(4)
+        bot_pad = dp(46) if is_android else dp(4)
+
+        root = BoxLayout(orientation="vertical", padding=(0, top_pad, 0, bot_pad))
 
         top_hud = BoxLayout(size_hint_y=None, height=dp(44), padding=(dp(8), dp(4)), spacing=dp(6))
-        self.lbl_money = Label(text="Ресурсы: $350", bold=True, font_size=sp(17), color=(0.98, 0.86, 0.28, 1), halign="left")
+        self.lbl_money = Label(text="$350", bold=True, font_size=sp(18), color=(0.98, 0.86, 0.28, 1), halign="left")
         self.lbl_money.bind(size=lambda inst, val: setattr(inst, "text_size", val))
 
         btn_all = Button(text="Все войска", size_hint_x=None, width=dp(115), background_normal="", background_color=(0.20, 0.58, 0.35, 1), bold=True, font_size=sp(14.5))
@@ -413,19 +499,29 @@ class ArtOfWarApp(App):
             ("infantry", "Пехота\n$60"),
             ("light_tank", "Л.Танк\n$150"),
             ("heavy_tank", "Т.Танк\n$300"),
-            ("turret", "Турель\n$180"),
         ]:
             b = Button(text=label_txt, background_normal="", background_color=(0.22, 0.34, 0.48, 1), bold=True, font_size=sp(13.5), halign="center")
             b.bind(on_release=lambda inst, k=kind: self.battle.spawn_unit("player", k))
             bot_hud.add_widget(b)
+
+        self.btn_turret = Button(text="Турель\n$180", background_normal="", background_color=(0.22, 0.34, 0.48, 1), bold=True, font_size=sp(13.5), halign="center")
+        self.btn_turret.bind(on_release=lambda *_: self.battle.toggle_turret_placement())
+        bot_hud.add_widget(self.btn_turret)
 
         btn_all.bind(on_release=lambda *_: self.battle.select_all_player_units())
         btn_oil.bind(on_release=lambda *_: self.battle.build_oil_derrick())
         root.add_widget(bot_hud)
         return root
 
-    def update_hud(self, money, game_over_text):
-        self.lbl_money.text = f"Ресурсы: ${money}"
+    def update_hud(self, money, game_over_text, placing_turret=False):
+        self.lbl_money.text = f"${money}"
+        if placing_turret:
+            self.btn_turret.text = "Место\nтурели..."
+            self.btn_turret.background_color = (0.85, 0.48, 0.12, 1)
+        else:
+            self.btn_turret.text = "Турель\n$180"
+            self.btn_turret.background_color = (0.22, 0.34, 0.48, 1)
+
         if game_over_text:
             self.lbl_banner.text = game_over_text
             self.lbl_banner.height = dp(56)
