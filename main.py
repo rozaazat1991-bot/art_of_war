@@ -435,7 +435,7 @@ class BattleField(Widget):
                 u.has_move_order = True
                 u.attack_target = None
         return True
-            def move_unit_smart(self, u, dest_x, dest_y, dt):
+        def move_unit_smart(self, u, dest_x, dest_y, dt):
         dx = dest_x - u.x
         dy = dest_y - u.y
         dist = math.hypot(dx, dy)
@@ -613,7 +613,7 @@ class BattleField(Widget):
         self.draw_scene()
         if self.hud_callback:
             self.hud_callback()
-                def draw_scene(self):
+    def draw_scene(self):
         self.canvas.clear()
         with self.canvas:
             Color(0.14, 0.21, 0.14, 1)
