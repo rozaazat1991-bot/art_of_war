@@ -616,7 +616,6 @@ class Entity:
                 def draw_scene(self):
         self.canvas.clear()
         with self.canvas:
-            # Трава и тактическая сетка
             Color(0.14, 0.21, 0.14, 1)
             Rectangle(pos=self.pos, size=self.size)
 
@@ -631,19 +630,16 @@ class Entity:
                 Line(points=[self.x, gy, self.right, gy], width=1)
                 gy += step
 
-            # Воронки от взрывов
             for cx, cy, cr in self.craters:
                 Color(0.08, 0.08, 0.07, 0.65)
                 Ellipse(pos=(cx - cr, cy - cr), size=(cr * 2, cr * 2))
 
-            # Нефтяные пятна
             for ox, oy in self.oil_spots:
                 Color(0.05, 0.05, 0.07, 0.85)
                 Ellipse(pos=(ox - dp(16), oy - dp(11)), size=(dp(32), dp(22)))
                 Color(0.25, 0.22, 0.30, 0.45)
                 Ellipse(pos=(ox - dp(10), oy - dp(6)), size=(dp(20), dp(12)))
 
-            # Река и мосты
             if MISSIONS[self.mission_idx]["river"]:
                 ry = self.center_y - dp(20)
                 Color(0.11, 0.32, 0.52, 1)
@@ -658,7 +654,6 @@ class Entity:
                     Color(0.22, 0.17, 0.12, 1)
                     Line(rectangle=(bx - dp(30), ry - dp(3), dp(60), dp(46)), width=1.5)
 
-            # Деревья и валуны
             for kind, dx, dy, rad in self.decor_props:
                 if kind == "tree":
                     Color(0.07, 0.12, 0.07, 0.55)
@@ -671,7 +666,6 @@ class Entity:
                     Color(0.34, 0.35, 0.36, 1)
                     Ellipse(pos=(dx - rad, dy - rad * 0.8), size=(rad * 2, rad * 1.6))
 
-            # Юниты и здания
             for e in self.entities:
                 if e.team == "enemy" and not self.is_visible_to_player(e.x, e.y):
                     continue
@@ -681,7 +675,6 @@ class Entity:
                 base_col = (0.20, 0.55, 0.90, 1) if is_p else (0.88, 0.25, 0.22, 1)
                 dark_col = (0.12, 0.32, 0.55, 1) if is_p else (0.55, 0.14, 0.12, 1)
 
-                # Подсветка выделения и радиуса
                 if e.selected:
                     Color(0.2, 1.0, 0.3, 0.85)
                     Line(circle=(e.x, e.y, r + dp(5)), width=1.6)
@@ -689,7 +682,6 @@ class Entity:
                         Color(0.2, 1.0, 0.3, 0.45)
                         Line(points=[e.x, e.y, e.target_x, e.target_y], width=1.1)
 
-                # Тень
                 shadow_off = dp(9) if e.is_air else dp(2.5)
                 Color(0, 0, 0, 0.38)
                 Ellipse(pos=(e.x - r + shadow_off, e.y - r - shadow_off), size=(r * 2, r * 2))
@@ -756,7 +748,6 @@ class Entity:
                     fy = e.y + math.sin(rad_ang) * (r + dp(6))
                     Ellipse(pos=(fx - dp(4), fy - dp(4)), size=(dp(8), dp(8)))
 
-                # Полоска здоровья
                 if e.hp < e.max_hp:
                     bw = r * 2.0
                     bh = dp(3.5)
@@ -766,7 +757,6 @@ class Entity:
                     Color(0.2, 0.9, 0.2, 1) if ratio > 0.45 else Color(0.95, 0.25, 0.2, 1)
                     Rectangle(pos=(e.x - r, e.y + r + dp(4)), size=(bw * ratio, bh))
 
-            # Снаряды
             for p in self.projectiles:
                 if p["kind"] == "rocket":
                     Color(1.0, 0.55, 0.15, 1)
@@ -778,7 +768,6 @@ class Entity:
                     Color(1.0, 1.0, 0.75, 1)
                     Ellipse(pos=(p["x"] - dp(1.8), p["y"] - dp(1.8)), size=(dp(3.6), dp(3.6)))
 
-            # Дым и взрывы
             for sm in self.smoke_puffs:
                 alpha = max(0.0, sm[3])
                 Color(0.22, 0.22, 0.22, alpha * 0.65)
@@ -792,14 +781,12 @@ class Entity:
                 Color(1.0, 0.92, 0.35, min(1.0, alpha))
                 Ellipse(pos=(ex[0] - rad * 0.5, ex[1] - rad * 0.5), size=(rad, rad))
 
-            # Рамка выделения пальцем
             if self.drag_start and self.drag_current:
                 sx, sy = self.drag_start
                 cx, cy = self.drag_current
                 Color(0.25, 1.0, 0.35, 0.9)
                 Line(rectangle=(min(sx, cx), min(sy, cy), abs(cx - sx), abs(cy - sy)), width=1.5)
 
-            # Подсказка режимов турели / авиаудара
             if self.placing_turret:
                 Color(0.2, 0.85, 1.0, 0.22)
                 Rectangle(pos=self.pos, size=self.size)
@@ -815,7 +802,6 @@ class RTSGameApp(App):
 
         root = BoxLayout(orientation="vertical")
 
-        # Верхняя панель статуса
         top_bar = BoxLayout(size_hint_y=None, height=dp(38), padding=(dp(6), dp(2)), spacing=dp(4))
         self.status_lbl = Label(text="Загрузка...", font_size=sp(12), halign="left", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
@@ -830,11 +816,9 @@ class RTSGameApp(App):
         top_bar.add_widget(reset_btn)
         root.add_widget(top_bar)
 
-        # Игровое поле
         self.field = BattleField(hud_callback=self.refresh_hud, sound_bank=self.sfx)
         root.add_widget(self.field)
 
-        # Нижняя панель строительства и приказов (2 ряда кнопок)
         bottom_panel = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(86), padding=dp(3), spacing=dp(3))
         row1 = BoxLayout(spacing=dp(3))
         row2 = BoxLayout(spacing=dp(3))
