@@ -435,7 +435,8 @@ class BattleField(Widget):
                 u.has_move_order = True
                 u.attack_target = None
         return True
-        def move_unit_smart(self, u, dest_x, dest_y, dt):
+        
+    def move_unit_smart(self, u, dest_x, dest_y, dt):
         dx = dest_x - u.x
         dy = dest_y - u.y
         dist = math.hypot(dx, dy)
@@ -461,6 +462,7 @@ class BattleField(Widget):
             u.x = nx
             u.y = ny
         return False
+        
 
     def update(self, dt):
         if not self.initialized:
