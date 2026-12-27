@@ -13,7 +13,6 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.label import Label
 from kivy.uix.widget import Widget
-from kivy.utils import platform
 
 Window.clearcolor = (0.10, 0.13, 0.10, 1)
 
@@ -38,22 +37,20 @@ DIFFICULTIES = {
     "Тяжёлый": {"ai_cd": (1.8, 2.9), "enemy_income": 30},
 }
 
+
 class SoundBank:
     def __init__(self, cache_dir):
         self.enabled = True
         self.sounds = {}
         try:
             os.makedirs(cache_dir, exist_ok=True)
-            self._gen_wav(os.path.join(cache_dir, "mg.wav"), 0.09, kind="mg")
-            self._gen_wav(os.path.join(cache_dir, "cannon.wav"), 0.22, kind="cannon")
-            self._gen_wav(os.path.join(cache_dir, "boom.wav"), 0.42, kind="boom")
-            self._gen_wav(os.path.join(cache_dir, "rocket.wav"), 0.28, kind="rocket")
-            self._gen_wav(os.path.join(cache_dir, "click.wav"), 0.06, kind="click")
-            for k in ("mg", "cannon", "boom", "rocket", "click"):
-                s = SoundLoader.load(os.path.join(cache_dir, f"{k}.wav"))
+            for kind, dur in (("mg", 0.09), ("cannon", 0.22), ("boom", 0.42), ("rocket", 0.28), ("click", 0.06)):
+                path = os.path.join(cache_dir, f"{kind}.wav")
+                self._gen_wav(path, dur, kind)
+                s = SoundLoader.load(path)
                 if s:
-                    s.volume = 0.45 if k in ("mg", "click") else 0.70
-                    self.sounds[k] = s
+                    s.volume = 0.45 if kind in ("mg", "click") else 0.70
+                    self.sounds[kind] = s
         except Exception:
             pass
 
@@ -99,6 +96,7 @@ class SoundBank:
                 s.play()
             except Exception:
                 pass
+
 
 class Entity:
     def __init__(self, team, kind, x, y, is_building=False, custom_hp=None):
@@ -148,8 +146,7 @@ class Entity:
             self.splash = spec["splash"]
 
         self.hp = self.max_hp
-        
-class BattleField(Widget):
+        class BattleField(Widget):
     def __init__(self, hud_callback, sound_bank, **kwargs):
         super().__init__(**kwargs)
         self.hud_callback = hud_callback
@@ -220,7 +217,6 @@ class BattleField(Widget):
             (self.x + w * 0.78, self.y + h * 0.74),
         ]
 
-        # Генерация деревьев и валунов по краям карты для реалистичного ландшафта
         for _ in range(28):
             dx = random.uniform(self.x + dp(16), self.right - dp(16))
             dy = random.uniform(self.y + dp(95), self.top - dp(95))
@@ -439,8 +435,7 @@ class BattleField(Widget):
                 u.has_move_order = True
                 u.attack_target = None
         return True
-        
-    def move_unit_smart(self, u, dest_x, dest_y, dt):
+            def move_unit_smart(self, u, dest_x, dest_y, dt):
         dx = dest_x - u.x
         dy = dest_y - u.y
         dist = math.hypot(dx, dy)
@@ -485,115 +480,124 @@ class BattleField(Widget):
 
         self.income_timer += dt
         if self.income_timer >= 1.0:
-            self.income_timer -= 1.0
-            p_derricks = sum(1 for e in self.entities if e.team == "player" and e.is_building and e.kind == "derrick")
-            e_derricks = sum(1 for e in self.entities if e.team == "enemy" and e.is_building and e.kind == "derrick")
-            self.player_money += 18 + p_derricks * 24
-            self.enemy_money += DIFFICULTIES[self.difficulty]["enemy_income"] + e_derricks * 22
+            self.income_timer = 0.0
+            p_derricks = sum(1 for e in self.entities if e.team == "player" and e.kind == "derrick")
+            e_derricks = sum(1 for e in self.entities if e.team == "enemy" and e.kind == "derrick")
+            self.player_money += 16 + p_derricks * 14
+            self.enemy_money += DIFFICULTIES[self.difficulty]["enemy_income"] + e_derricks * 14
 
         self.ai_timer -= dt
         if self.ai_timer <= 0:
-            cd_min, cd_max = DIFFICULTIES[self.difficulty]["ai_cd"]
-            self.ai_timer = random.uniform(cd_min, cd_max)
-            self.spawn_unit("enemy", random.choice(["infantry", "light_tank", "heavy_tank", "heli", "mlrs"]))
-            for e in self.entities:
-                if e.team == "enemy" and not e.is_building and not e.has_move_order:
-                    p_hq = self.get_hq("player")
-                    if p_hq:
-                        e.target_x = p_hq.x + random.uniform(-dp(55), dp(55))
-                        e.target_y = p_hq.y + dp(60)
-                        e.has_move_order = True
+            lo, hi = DIFFICULTIES[self.difficulty]["ai_cd"]
+            self.ai_timer = random.uniform(lo, hi)
+            pool = ["infantry", "light_tank"]
+            if self.mission_idx >= 1:
+                pool.extend(["heavy_tank", "heli"])
+            if self.mission_idx >= 2:
+                pool.append("mlrs")
+            self.spawn_unit("enemy", random.choice(pool))
 
         for e in list(self.entities):
-            if e.kind == "heli":
-                e.rotor_angle = (e.rotor_angle + 980 * dt) % 360
             if e.cooldown > 0:
-                e.cooldown -= dt
+                e.cooldown = max(0.0, e.cooldown - dt)
             if e.muzzle_flash > 0:
-                e.muzzle_flash -= dt
-            if e.hp < e.max_hp * 0.55 and not e.is_building:
+                e.muzzle_flash = max(0.0, e.muzzle_flash - dt)
+            if e.kind == "heli":
+                e.rotor_angle = (e.rotor_angle + dt * 950.0) % 360.0
+
+            if e.hp < e.max_hp * 0.45:
                 e.smoke_timer -= dt
                 if e.smoke_timer <= 0:
                     e.smoke_timer = 0.25
-                    self.smoke_puffs.append([e.x, e.y, dp(6), 0.7])
+                    self.smoke_puffs.append([e.x + random.uniform(-4, 4), e.y + random.uniform(-4, 4), dp(5), 0.7])
 
             if e.attack_target and e.attack_target not in self.entities:
                 e.attack_target = None
 
-            if e.range > 0 and not e.attack_target:
-                nearest = None
-                best_d = e.range * 1.25
+            target = e.attack_target
+            if not target and e.range > 0:
+                best_d = e.range + dp(25)
                 for other in self.entities:
                     if other.team != e.team:
                         d = math.hypot(other.x - e.x, other.y - e.y)
                         if d <= best_d:
                             best_d = d
-                            nearest = other
-                if nearest:
-                    e.attack_target = nearest
+                            target = other
 
-            if e.attack_target:
-                dx = e.attack_target.x - e.x
-                dy = e.attack_target.y - e.y
-                dist = math.hypot(dx, dy)
-                e.angle = math.degrees(math.atan2(dy, dx))
-                if dist <= e.range:
+            if target and e.range > 0:
+                d = math.hypot(target.x - e.x, target.y - e.y)
+                if d <= e.range:
+                    e.angle = math.degrees(math.atan2(target.y - e.y, target.x - e.x))
                     if e.cooldown <= 0:
                         e.cooldown = e.cd
-                        e.muzzle_flash = 0.12
-                        tx, ty = e.attack_target.x, e.attack_target.y
-                        self.projectiles.append([e.x, e.y, tx, ty, 0.16, e.team, e.kind])
-                        if self.is_visible_to_player(e.x, e.y):
-                            if e.kind == "mlrs":
-                                self.sfx.play("rocket")
-                            elif e.kind in ("light_tank", "heavy_tank"):
-                                self.sfx.play("cannon")
-                            else:
-                                self.sfx.play("mg")
-                        if e.splash > 0:
-                            self.explosions.append([tx, ty, e.splash, 0.3])
-                            for victim in list(self.entities):
-                                if victim.team != e.team and math.hypot(victim.x - tx, victim.y - ty) <= e.splash:
-                                    victim.hp -= e.dmg
-                                    if victim.hp <= 0:
-                                        self.destroy_entity(victim)
+                        e.muzzle_flash = 0.08
+                        proj_kind = "bullet"
+                        if e.kind in ("light_tank", "heavy_tank"):
+                            proj_kind = "shell"
+                            self.sfx.play("cannon")
+                        elif e.kind in ("mlrs", "heli"):
+                            proj_kind = "rocket"
+                            self.sfx.play("rocket")
                         else:
-                            e.attack_target.hp -= e.dmg
-                            if e.attack_target.hp <= 0:
-                                self.destroy_entity(e.attack_target)
-                        if e.attack_target not in self.entities:
-                            e.attack_target = None
-                elif not e.is_building and e.speed > 0:
-                    self.move_unit_smart(e, e.attack_target.x, e.attack_target.y, dt)
-            elif not e.is_building and e.has_move_order and e.speed > 0:
-                if self.move_unit_smart(e, e.target_x, e.target_y, dt):
-                    e.has_move_order = False
-
-        units = [u for u in self.entities if not u.is_building and u.speed > 0 and not u.is_air]
-        for i in range(len(units)):
-            for j in range(i + 1, len(units)):
-                u1, u2 = units[i], units[j]
-                dx, dy = u2.x - u1.x, u2.y - u1.y
-                d = math.hypot(dx, dy)
-                min_d = u1.radius + u2.radius + dp(3)
-                if 0 < d < min_d:
-                    push = (min_d - d) * 0.5
-                    nx, ny = dx / d, dy / d
-                    if not self.is_blocked_by_river(u1.x - nx * push, u1.y - ny * push):
-                        u1.x -= nx * push
-                        u1.y -= ny * push
-                    if not self.is_blocked_by_river(u2.x + nx * push, u2.y + ny * push):
-                        u2.x += nx * push
-                        u2.y += ny * push
+                            self.sfx.play("mg")
+                        self.projectiles.append({
+                            "x": e.x, "y": e.y,
+                            "tx": target.x, "ty": target.y,
+                            "target": target, "team": e.team,
+                            "dmg": e.dmg, "splash": e.splash,
+                            "speed": dp(340) if proj_kind == "bullet" else dp(260),
+                            "kind": proj_kind,
+                        })
+                elif not e.is_building and e.kind != "turret":
+                    self.move_unit_smart(e, target.x, target.y, dt)
+            elif not e.is_building and e.kind != "turret":
+                if e.has_move_order:
+                    if self.move_unit_smart(e, e.target_x, e.target_y, dt):
+                        e.has_move_order = False
+                elif e.team == "enemy":
+                    p_hq = self.get_hq("player")
+                    if p_hq:
+                        self.move_unit_smart(e, p_hq.x, p_hq.y, dt)
 
         for p in list(self.projectiles):
-            p[4] -= dt
-            if p[4] <= 0:
+            if p["target"] in self.entities:
+                p["tx"] = p["target"].x
+                p["ty"] = p["target"].y
+            dx = p["tx"] - p["x"]
+            dy = p["ty"] - p["y"]
+            dist = math.hypot(dx, dy)
+            step = p["speed"] * dt
+            if dist <= step:
+                hx, hy = p["tx"], p["ty"]
+                if p["splash"] > 0:
+                    self.explosions.append([hx, hy, dp(p["splash"]), 0.35])
+                    self.sfx.play("boom")
+                    if p["splash"] >= 30:
+                        self.craters.append((hx, hy, dp(10)))
+                        if len(self.craters) > 45:
+                            self.craters.pop(0)
+                    for other in list(self.entities):
+                        if other.team != p["team"] and math.hypot(other.x - hx, other.y - hy) <= dp(p["splash"]):
+                            other.hp -= p["dmg"]
+                            if other.hp <= 0 and other in self.entities:
+                                self.entities.remove(other)
+                else:
+                    if p["target"] in self.entities:
+                        p["target"].hp -= p["dmg"]
+                        if p["target"].hp <= 0 and p["target"] in self.entities:
+                            self.explosions.append([hx, hy, dp(22), 0.35])
+                            self.sfx.play("boom")
+                            self.entities.remove(p["target"])
                 self.projectiles.remove(p)
+            else:
+                p["x"] += (dx / max(1e-5, dist)) * step
+                p["y"] += (dy / max(1e-5, dist)) * step
+
         for ex in list(self.explosions):
             ex[3] -= dt
             if ex[3] <= 0:
                 self.explosions.remove(ex)
+
         for sm in list(self.smoke_puffs):
             sm[1] += dp(14) * dt
             sm[2] += dp(8) * dt
@@ -602,333 +606,294 @@ class BattleField(Widget):
                 self.smoke_puffs.remove(sm)
 
         if not self.get_hq("enemy"):
-            m_name = MISSIONS[self.mission_idx]["name"]
-            self.game_over = f"ПОБЕДА в миссии «{m_name}»!\nНажмите на экран для следующей миссии."
+            self.game_over = "ПОБЕДА! Нажмите для следующей миссии"
         elif not self.get_hq("player"):
-            self.game_over = "ПОРАЖЕНИЕ! Ваш штаб разрушен.\nНажмите на экран, чтобы переиграть миссию."
+            self.game_over = "ПОРАЖЕНИЕ! Нажмите для рестарта"
 
-        self.hud_callback()
         self.draw_scene()
-
-    def destroy_entity(self, victim):
-        if self.is_visible_to_player(victim.x, victim.y):
-            self.sfx.play("boom")
-        self.explosions.append([victim.x, victim.y, victim.radius * 1.8, 0.42])
-        self.craters.append((victim.x, victim.y, victim.radius * 0.95))
-        if len(self.craters) > 50:
-            self.craters.pop(0)
-        if victim in self.entities:
-            self.entities.remove(victim)
-
-    def draw_scene(self):
+        if self.hud_callback:
+            self.hud_callback()
+                def draw_scene(self):
         self.canvas.clear()
         with self.canvas:
-            # Реалистичный полевой грунт с мягкой сеткой
-            Color(0.20, 0.28, 0.17, 1)
+            # Трава и тактическая сетка
+            Color(0.14, 0.21, 0.14, 1)
             Rectangle(pos=self.pos, size=self.size)
 
-            Color(0.23, 0.31, 0.19, 1)
+            Color(0.18, 0.26, 0.18, 0.45)
             step = dp(48)
-            x = self.x
-            while x < self.right:
-                Line(points=[x, self.y, x, self.top], width=1)
-                x += step
-            y = self.y
-            while y < self.top:
-                Line(points=[self.x, y, self.right, y], width=1)
-                y += step
+            gx = self.x
+            while gx < self.right:
+                Line(points=[gx, self.y, gx, self.top], width=1)
+                gx += step
+            gy = self.y
+            while gy < self.top:
+                Line(points=[self.x, gy, self.right, gy], width=1)
+                gy += step
 
-            # Грунтовая дорога с обочиной и колеёй
-            Color(0.28, 0.26, 0.21, 1)
-            Rectangle(pos=(self.center_x - dp(24), self.y), size=(dp(48), self.height))
-            Color(0.39, 0.36, 0.29, 1)
-            Rectangle(pos=(self.center_x - dp(19), self.y), size=(dp(38), self.height))
-            Color(0.30, 0.28, 0.22, 0.8)
-            Line(points=[self.center_x - dp(8), self.y, self.center_x - dp(8), self.top], width=1.2)
-            Line(points=[self.center_x + dp(8), self.y, self.center_x + dp(8), self.top], width=1.2)
+            # Воронки от взрывов
+            for cx, cy, cr in self.craters:
+                Color(0.08, 0.08, 0.07, 0.65)
+                Ellipse(pos=(cx - cr, cy - cr), size=(cr * 2, cr * 2))
 
-            # Река с песчаным берегом и деревянно-бетонными мостами
+            # Нефтяные пятна
+            for ox, oy in self.oil_spots:
+                Color(0.05, 0.05, 0.07, 0.85)
+                Ellipse(pos=(ox - dp(16), oy - dp(11)), size=(dp(32), dp(22)))
+                Color(0.25, 0.22, 0.30, 0.45)
+                Ellipse(pos=(ox - dp(10), oy - dp(6)), size=(dp(20), dp(12)))
+
+            # Река и мосты
             if MISSIONS[self.mission_idx]["river"]:
-                Color(0.45, 0.41, 0.30, 1)
-                Rectangle(pos=(self.x, self.center_y - dp(24)), size=(self.width, dp(48)))
-                Color(0.11, 0.31, 0.50, 1)
-                Rectangle(pos=(self.x, self.center_y - dp(19)), size=(self.width, dp(38)))
-                Color(0.22, 0.46, 0.68, 0.5)
-                Line(points=[self.x, self.center_y - dp(6), self.right, self.center_y - dp(6)], width=1.2)
-                Line(points=[self.x, self.center_y + dp(7), self.right, self.center_y + dp(7)], width=1.2)
+                ry = self.center_y - dp(20)
+                Color(0.11, 0.32, 0.52, 1)
+                Rectangle(pos=(self.x, ry), size=(self.width, dp(40)))
+                Color(0.22, 0.48, 0.68, 0.5)
+                wave_off = math.sin(self.anim_phase) * dp(6)
+                Line(points=[self.x + wave_off, self.center_y, self.right + wave_off, self.center_y], width=1.4)
+
                 for bx in (self.x + self.width * 0.25, self.x + self.width * 0.75):
-                    Color(0.44, 0.39, 0.31, 1)
-                    Rectangle(pos=(bx - dp(30), self.center_y - dp(24)), size=(dp(60), dp(48)))
-                    Color(0.22, 0.20, 0.16, 1)
-                    Line(rectangle=(bx - dp(30), self.center_y - dp(24), dp(60), dp(48)), width=2)
-                    for plank in range(-18, 20, 6):
-                        Line(points=[bx - dp(28), self.center_y + dp(plank), bx + dp(28), self.center_y + dp(plank)], width=1)
+                    Color(0.36, 0.28, 0.20, 1)
+                    Rectangle(pos=(bx - dp(30), ry - dp(3)), size=(dp(60), dp(46)))
+                    Color(0.22, 0.17, 0.12, 1)
+                    Line(rectangle=(bx - dp(30), ry - dp(3), dp(60), dp(46)), width=1.5)
 
-            # Воронки
-            for cx, cy, crad in self.craters:
-                Color(0.11, 0.13, 0.10, 0.8)
-                Ellipse(pos=(cx - crad, cy - crad), size=(crad * 2, crad * 2))
-
-            # Природный декор (деревья с тенями и камни)
+            # Деревья и валуны
             for kind, dx, dy, rad in self.decor_props:
                 if kind == "tree":
-                    Color(0.06, 0.08, 0.05, 0.45)
-                    Ellipse(pos=(dx - rad + dp(4), dy - rad - dp(4)), size=(rad * 2, rad * 2))
-                    Color(0.13, 0.24, 0.11, 1)
+                    Color(0.07, 0.12, 0.07, 0.55)
+                    Ellipse(pos=(dx - rad + dp(2), dy - rad - dp(2)), size=(rad * 2, rad * 2))
+                    Color(0.11, 0.34, 0.13, 1)
                     Ellipse(pos=(dx - rad, dy - rad), size=(rad * 2, rad * 2))
-                    Color(0.19, 0.33, 0.15, 1)
-                    Ellipse(pos=(dx - rad * 0.65, dy - rad * 0.55), size=(rad * 1.3, rad * 1.3))
+                    Color(0.18, 0.44, 0.19, 0.8)
+                    Ellipse(pos=(dx - rad * 0.55, dy - rad * 0.45), size=(rad * 1.1, rad * 1.1))
                 else:
-                    Color(0.32, 0.33, 0.31, 1)
-                    Ellipse(pos=(dx - rad, dy - rad * 0.75), size=(rad * 2, rad * 1.5))
+                    Color(0.34, 0.35, 0.36, 1)
+                    Ellipse(pos=(dx - rad, dy - rad * 0.8), size=(rad * 2, rad * 1.6))
 
-            # Нефтяные жилы
-            for ox, oy in self.oil_spots:
-                Color(0.06, 0.06, 0.07, 1)
-                Ellipse(pos=(ox - dp(15), oy - dp(15)), size=(dp(30), dp(30)))
-                Color(0.85, 0.65, 0.15, 0.9)
-                Line(circle=(ox, oy, dp(16)), width=1.6)
-
-            # Отрисовка техники и построек с тенями и деталями
+            # Юниты и здания
             for e in self.entities:
-                is_p = e.team == "player"
-                if not is_p and not self.is_visible_to_player(e.x, e.y):
+                if e.team == "enemy" and not self.is_visible_to_player(e.x, e.y):
                     continue
 
-                if e.selected and is_p:
-                    Color(0.2, 0.95, 0.35, 0.9)
-                    Line(circle=(e.x, e.y, e.radius + dp(6)), width=1.8)
+                r = dp(e.radius)
+                is_p = (e.team == "player")
+                base_col = (0.20, 0.55, 0.90, 1) if is_p else (0.88, 0.25, 0.22, 1)
+                dark_col = (0.12, 0.32, 0.55, 1) if is_p else (0.55, 0.14, 0.12, 1)
 
-                # Тень на земле (у вертолётов смещена дальше для эффекта высоты)
-                sh_off = dp(12) if e.is_air else dp(4)
-                Color(0.04, 0.05, 0.04, 0.45)
-                if e.is_building:
-                    Rectangle(pos=(e.x - e.radius + sh_off, e.y - e.radius - sh_off), size=(e.radius * 2, e.radius * 2))
-                else:
-                    Ellipse(pos=(e.x - e.radius + sh_off, e.y - e.radius - sh_off), size=(e.radius * 1.9, e.radius * 1.6))
+                # Подсветка выделения и радиуса
+                if e.selected:
+                    Color(0.2, 1.0, 0.3, 0.85)
+                    Line(circle=(e.x, e.y, r + dp(5)), width=1.6)
+                    if e.has_move_order:
+                        Color(0.2, 1.0, 0.3, 0.45)
+                        Line(points=[e.x, e.y, e.target_x, e.target_y], width=1.1)
+
+                # Тень
+                shadow_off = dp(9) if e.is_air else dp(2.5)
+                Color(0, 0, 0, 0.38)
+                Ellipse(pos=(e.x - r + shadow_off, e.y - r - shadow_off), size=(r * 2, r * 2))
 
                 if e.is_building:
                     if e.kind == "hq":
-                        # Бетонное основание и корпус штаба
-                        Color(0.26, 0.28, 0.30, 1)
-                        Rectangle(pos=(e.x - e.radius, e.y - e.radius), size=(e.radius * 2, e.radius * 2))
-                        Color(0.16, 0.44, 0.82, 1) if is_p else Color(0.80, 0.20, 0.20, 1)
-                        Rectangle(pos=(e.x - e.radius * 0.78, e.y - e.radius * 0.78), size=(e.radius * 1.56, e.radius * 1.56))
-                        Color(0.92, 0.92, 0.92, 0.85)
-                        Line(circle=(e.x, e.y, e.radius * 0.38), width=1.6)
-                        # Вращающийся радар штаба
-                        rx = e.x + math.cos(self.anim_phase) * dp(11)
-                        ry = e.y + math.sin(self.anim_phase) * dp(11)
-                        Line(points=[e.x, e.y, rx, ry], width=2)
-                    else:
-                        # Нефтяная вышка с качалкой
-                        Color(0.22, 0.24, 0.26, 1)
-                        Rectangle(pos=(e.x - e.radius, e.y - e.radius), size=(e.radius * 2, e.radius * 2))
-                        Color(0.88, 0.66, 0.14, 1)
-                        Line(rectangle=(e.x - e.radius, e.y - e.radius, e.radius * 2, e.radius * 2), width=2)
-                        pump_y = e.y + math.sin(self.anim_phase * 1.5) * dp(8)
-                        Color(0.9, 0.9, 0.9, 1)
-                        Line(points=[e.x - dp(12), e.y, e.x + dp(12), pump_y], width=3)
+                        Color(*dark_col)
+                        Rectangle(pos=(e.x - r, e.y - r), size=(r * 2, r * 2))
+                        Color(*base_col)
+                        Rectangle(pos=(e.x - r * 0.78, e.y - r * 0.78), size=(r * 1.56, r * 1.56))
+                        Color(0.95, 0.85, 0.25, 1)
+                        Ellipse(pos=(e.x - dp(7), e.y - dp(7)), size=(dp(14), dp(14)))
+                    elif e.kind == "derrick":
+                        Color(0.25, 0.25, 0.28, 1)
+                        Rectangle(pos=(e.x - r * 0.8, e.y - r * 0.8), size=(r * 1.6, r * 1.6))
+                        Color(*base_col)
+                        Line(points=[e.x - r, e.y - r, e.x, e.y + r, e.x + r, e.y - r], width=2.2)
                 else:
                     PushMatrix()
                     Rotate(angle=e.angle, origin=(e.x, e.y))
                     if e.kind == "infantry":
-                        Color(0.18, 0.42, 0.72, 1) if is_p else Color(0.72, 0.20, 0.20, 1)
-                        Ellipse(pos=(e.x - e.radius, e.y - e.radius), size=(e.radius * 2, e.radius * 2))
-                        Color(0.32, 0.68, 0.98, 1) if is_p else Color(0.98, 0.36, 0.36, 1)
-                        Ellipse(pos=(e.x - e.radius * 0.55, e.y - e.radius * 0.55), size=(e.radius * 1.1, e.radius * 1.1))
-                        Color(0.1, 0.1, 0.1, 1)
-                        Line(points=[e.x, e.y, e.x + e.radius + dp(6), e.y], width=2.2)
+                        Color(*base_col)
+                        Ellipse(pos=(e.x - r, e.y - r), size=(r * 2, r * 2))
+                        Color(0.15, 0.15, 0.15, 1)
+                        Line(points=[e.x, e.y, e.x + r * 1.4, e.y], width=2.0)
                     elif e.kind in ("light_tank", "heavy_tank"):
-                        # Тёмные гусеницы по бокам
-                        Color(0.12, 0.13, 0.14, 1)
-                        Rectangle(pos=(e.x - e.radius * 1.05, e.y - e.radius * 0.92), size=(e.radius * 2.1, e.radius * 0.32))
-                        Rectangle(pos=(e.x - e.radius * 1.05, e.y + e.radius * 0.60), size=(e.radius * 2.1, e.radius * 0.32))
-                        # Бронекорпус
-                        Color(0.16, 0.46, 0.80, 1) if is_p else Color(0.78, 0.20, 0.20, 1)
-                        Rectangle(pos=(e.x - e.radius * 0.92, e.y - e.radius * 0.66), size=(e.radius * 1.84, e.radius * 1.32))
-                        # Башня и люк
-                        Color(0.11, 0.30, 0.56, 1) if is_p else Color(0.54, 0.13, 0.13, 1)
-                        Ellipse(pos=(e.x - e.radius * 0.54, e.y - e.radius * 0.54), size=(e.radius * 1.08, e.radius * 1.08))
-                        Color(0.88, 0.90, 0.92, 1)
-                        Line(points=[e.x, e.y, e.x + e.radius + dp(10), e.y], width=3.2 if e.kind == "heavy_tank" else 2.2)
+                        Color(0.15, 0.16, 0.15, 1)
+                        Rectangle(pos=(e.x - r * 1.05, e.y - r * 0.88), size=(r * 2.1, r * 0.35))
+                        Rectangle(pos=(e.x - r * 1.05, e.y + r * 0.53), size=(r * 2.1, r * 0.35))
+                        Color(*base_col)
+                        Rectangle(pos=(e.x - r * 0.9, e.y - r * 0.65), size=(r * 1.8, r * 1.3))
+                        Color(*dark_col)
+                        Ellipse(pos=(e.x - r * 0.55, e.y - r * 0.55), size=(r * 1.1, r * 1.1))
+                        Line(points=[e.x, e.y, e.x + r * 1.45, e.y], width=3.0 if e.kind == "heavy_tank" else 2.2)
                     elif e.kind == "mlrs":
-                        Color(0.12, 0.13, 0.14, 1)
-                        Rectangle(pos=(e.x - e.radius, e.y - e.radius * 0.88), size=(e.radius * 2, e.radius * 1.76))
-                        Color(0.15, 0.42, 0.72, 1) if is_p else Color(0.76, 0.20, 0.20, 1)
-                        Rectangle(pos=(e.x - e.radius * 0.88, e.y - e.radius * 0.68), size=(e.radius * 1.76, e.radius * 1.36))
-                        Color(0.95, 0.65, 0.15, 1)
-                        for offset in (-dp(5), 0, dp(5)):
-                            Line(points=[e.x - dp(7), e.y + offset, e.x + dp(9), e.y + offset], width=2)
-                    elif e.kind == "heli":
-                        # Хвостовая балка и фюзеляж
-                        Color(0.16, 0.44, 0.75, 1) if is_p else Color(0.78, 0.20, 0.20, 1)
-                        Line(points=[e.x - e.radius * 1.35, e.y, e.x, e.y], width=3.5)
-                        Ellipse(pos=(e.x - e.radius * 0.85, e.y - e.radius * 0.55), size=(e.radius * 1.85, e.radius * 1.1))
-                        Color(0.75, 0.92, 1.0, 0.85)
-                        Ellipse(pos=(e.x + e.radius * 0.25, e.y - e.radius * 0.35), size=(e.radius * 0.65, e.radius * 0.7))
+                        Color(*base_col)
+                        Rectangle(pos=(e.x - r, e.y - r * 0.7), size=(r * 2.0, r * 1.4))
+                        Color(0.28, 0.30, 0.25, 1)
+                        Rectangle(pos=(e.x - r * 0.85, e.y - r * 0.55), size=(r * 1.3, r * 1.1))
                     elif e.kind == "turret":
-                        Color(0.24, 0.26, 0.28, 1)
-                        Ellipse(pos=(e.x - e.radius, e.y - e.radius), size=(e.radius * 2, e.radius * 2))
-                        Color(0.20, 0.50, 0.78, 1) if is_p else Color(0.78, 0.22, 0.22, 1)
-                        Ellipse(pos=(e.x - e.radius * 0.7, e.y - e.radius * 0.7), size=(e.radius * 1.4, e.radius * 1.4))
-                        Color(1, 0.85, 0.2, 1)
-                        Line(points=[e.x, e.y, e.x + e.radius + dp(9), e.y], width=2.8)
-
-                    # Вспышка выстрела на срезе ствола
-                    if e.muzzle_flash > 0:
-                        Color(1.0, 0.92, 0.35, 0.95)
-                        Ellipse(pos=(e.x + e.radius + dp(4), e.y - dp(5)), size=(dp(10), dp(10)))
+                        Color(0.28, 0.30, 0.32, 1)
+                        Ellipse(pos=(e.x - r, e.y - r), size=(r * 2, r * 2))
+                        Color(*base_col)
+                        Ellipse(pos=(e.x - r * 0.65, e.y - r * 0.65), size=(r * 1.3, r * 1.3))
+                        Line(points=[e.x, e.y, e.x + r * 1.35, e.y], width=2.8)
+                    elif e.kind == "heli":
+                        Color(*base_col)
+                        Ellipse(pos=(e.x - r * 1.1, e.y - r * 0.45), size=(r * 2.0, r * 0.9))
+                        Line(points=[e.x - r * 1.5, e.y, e.x - r * 0.8, e.y], width=2.5)
                     PopMatrix()
 
                     if e.kind == "heli":
                         PushMatrix()
                         Rotate(angle=e.rotor_angle, origin=(e.x, e.y))
-                        Color(0.92, 0.96, 1.0, 0.7)
-                        Line(points=[e.x - e.radius * 1.45, e.y, e.x + e.radius * 1.45, e.y], width=1.8)
-                        Line(points=[e.x, e.y - e.radius * 1.45, e.x, e.y + e.radius * 1.45], width=1.8)
+                        Color(0.85, 0.90, 0.95, 0.65)
+                        Line(points=[e.x - r * 1.5, e.y, e.x + r * 1.5, e.y], width=1.6)
+                        Line(points=[e.x, e.y - r * 1.5, e.x, e.y + r * 1.5], width=1.6)
                         PopMatrix()
 
-                bar_w = e.radius * 2
-                hp_ratio = max(0.0, e.hp / e.max_hp)
-                Color(0.1, 0.1, 0.1, 0.85)
-                Rectangle(pos=(e.x - e.radius, e.y + e.radius + dp(4)), size=(bar_w, dp(4)))
-                Color(0.2, 0.9, 0.3, 1) if is_p else Color(0.95, 0.25, 0.25, 1)
-                Rectangle(pos=(e.x - e.radius, e.y + e.radius + dp(4)), size=(bar_w * hp_ratio, dp(4)))
+                if e.muzzle_flash > 0:
+                    Color(1.0, 0.92, 0.35, 0.9)
+                    rad_ang = math.radians(e.angle)
+                    fx = e.x + math.cos(rad_ang) * (r + dp(6))
+                    fy = e.y + math.sin(rad_ang) * (r + dp(6))
+                    Ellipse(pos=(fx - dp(4), fy - dp(4)), size=(dp(8), dp(8)))
 
-            for sx, sy, srad, stimer in self.smoke_puffs:
-                Color(0.22, 0.22, 0.22, stimer * 0.75)
-                Ellipse(pos=(sx - srad, sy - srad), size=(srad * 2, srad * 2))
+                # Полоска здоровья
+                if e.hp < e.max_hp:
+                    bw = r * 2.0
+                    bh = dp(3.5)
+                    ratio = max(0.0, e.hp / e.max_hp)
+                    Color(0.1, 0.1, 0.1, 0.85)
+                    Rectangle(pos=(e.x - r, e.y + r + dp(4)), size=(bw, bh))
+                    Color(0.2, 0.9, 0.2, 1) if ratio > 0.45 else Color(0.95, 0.25, 0.2, 1)
+                    Rectangle(pos=(e.x - r, e.y + r + dp(4)), size=(bw * ratio, bh))
 
-            for x1, y1, x2, y2, _, team, kind in self.projectiles:
-                if kind == "mlrs":
+            # Снаряды
+            for p in self.projectiles:
+                if p["kind"] == "rocket":
                     Color(1.0, 0.55, 0.15, 1)
-                    Line(points=[x1, y1, x2, y2], width=2.6)
+                    Ellipse(pos=(p["x"] - dp(3.5), p["y"] - dp(3.5)), size=(dp(7), dp(7)))
+                elif p["kind"] == "shell":
+                    Color(1.0, 0.90, 0.35, 1)
+                    Ellipse(pos=(p["x"] - dp(2.8), p["y"] - dp(2.8)), size=(dp(5.6), dp(5.6)))
                 else:
-                    Color(1.0, 0.92, 0.35, 1) if team == "player" else Color(1.0, 0.45, 0.25, 1)
-                    Line(points=[x1, y1, x2, y2], width=1.8)
+                    Color(1.0, 1.0, 0.75, 1)
+                    Ellipse(pos=(p["x"] - dp(1.8), p["y"] - dp(1.8)), size=(dp(3.6), dp(3.6)))
 
-            for ex, ey, rad, timer in self.explosions:
-                Color(1.0, 0.55, 0.1, timer * 2.2)
-                Ellipse(pos=(ex - rad, ey - rad), size=(rad * 2, rad * 2))
+            # Дым и взрывы
+            for sm in self.smoke_puffs:
+                alpha = max(0.0, sm[3])
+                Color(0.22, 0.22, 0.22, alpha * 0.65)
+                Ellipse(pos=(sm[0] - sm[2], sm[1] - sm[2]), size=(sm[2] * 2, sm[2] * 2))
 
-            max_seen_y = self.y + dp(160)
-            for zx, zy, zrad in self.explored_zones:
-                if zy + zrad * 0.85 > max_seen_y:
-                    max_seen_y = zy + zrad * 0.85
-            if max_seen_y < self.top:
-                Color(0.05, 0.07, 0.05, 0.52)
-                Rectangle(pos=(self.x, max_seen_y), size=(self.width, self.top - max_seen_y))
+            for ex in self.explosions:
+                alpha = max(0.0, ex[3] * 2.0)
+                rad = ex[2] * (1.25 - ex[3])
+                Color(1.0, 0.45, 0.10, min(1.0, alpha))
+                Ellipse(pos=(ex[0] - rad, ex[1] - rad), size=(rad * 2, rad * 2))
+                Color(1.0, 0.92, 0.35, min(1.0, alpha))
+                Ellipse(pos=(ex[0] - rad * 0.5, ex[1] - rad * 0.5), size=(rad, rad))
 
-                        if self.drag_start and self.drag_current:
+            # Рамка выделения пальцем
+            if self.drag_start and self.drag_current:
                 sx, sy = self.drag_start
                 cx, cy = self.drag_current
-                if math.hypot(cx - sx, cy - sy) > dp(10):
-                    rx, ry = min(sx, cx), min(sy, cy)
-                    rw, rh = abs(cx - sx), abs(cy - sy)
-                    Color(0.2, 0.95, 0.35, 0.18)
-                    Rectangle(pos=(rx, ry), size=(rw, rh))
-                    Color(0.2, 0.95, 0.35, 0.95)
-                    Line(rectangle=(rx, ry, rw, rh), width=1.6)
+                Color(0.25, 1.0, 0.35, 0.9)
+                Line(rectangle=(min(sx, cx), min(sy, cy), abs(cx - sx), abs(cy - sy)), width=1.5)
 
-class ArtOfWarApp(App):
+            # Подсказка режимов турели / авиаудара
+            if self.placing_turret:
+                Color(0.2, 0.85, 1.0, 0.22)
+                Rectangle(pos=self.pos, size=self.size)
+            elif self.aiming_airstrike:
+                Color(1.0, 0.25, 0.2, 0.22)
+                Rectangle(pos=self.pos, size=self.size)
+
+
+class RTSGameApp(App):
     def build(self):
-        self.title = "Art of War 4.0"
-        self.sfx = SoundBank(os.path.join(self.user_data_dir, "sfx"))
-        is_android = platform == "android"
-        top_pad = dp(26) if is_android else dp(4)
-        bot_pad = dp(46) if is_android else dp(4)
+        self.title = "Mini RTS"
+        self.sfx = SoundBank(os.path.join(self.user_data_dir, "sfx_cache"))
 
-        root = BoxLayout(orientation="vertical", padding=(0, top_pad, 0, bot_pad))
+        root = BoxLayout(orientation="vertical")
 
-        meta_bar = BoxLayout(size_hint_y=None, height=dp(36), padding=(dp(6), dp(2)), spacing=dp(5))
-        self.btn_mission = Button(text="Миссия 1: Плацдарм", size_hint_x=0.42, background_normal="", background_color=(0.24, 0.36, 0.48, 1), bold=True, font_size=sp(12.5))
-        self.btn_diff = Button(text="Средний", size_hint_x=0.31, background_normal="", background_color=(0.35, 0.40, 0.45, 1), bold=True, font_size=sp(12.5))
-        self.btn_snd = Button(text="Звук: ВКЛ", size_hint_x=0.27, background_normal="", background_color=(0.20, 0.52, 0.34, 1), bold=True, font_size=sp(12.5))
-        meta_bar.add_widget(self.btn_mission)
-        meta_bar.add_widget(self.btn_diff)
-        meta_bar.add_widget(self.btn_snd)
-        root.add_widget(meta_bar)
+        # Верхняя панель статуса
+        top_bar = BoxLayout(size_hint_y=None, height=dp(38), padding=(dp(6), dp(2)), spacing=dp(4))
+        self.status_lbl = Label(text="Загрузка...", font_size=sp(12), halign="left", valign="middle")
+        self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        top_hud = BoxLayout(size_hint_y=None, height=dp(42), padding=(dp(6), dp(2)), spacing=dp(5))
-        self.lbl_money = Label(text="$380", bold=True, font_size=sp(17), color=(0.98, 0.86, 0.28, 1), halign="left")
-        self.lbl_money.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+        diff_btn = Button(text="Сложность", size_hint_x=None, width=dp(88), font_size=sp(11))
+        diff_btn.bind(on_release=self.on_diff)
+        reset_btn = Button(text="Рестарт", size_hint_x=None, width=dp(72), font_size=sp(11))
+        reset_btn.bind(on_release=lambda *_: self.field.reset_battle())
 
-        btn_all = Button(text="Все", size_hint_x=None, width=dp(66), background_normal="", background_color=(0.20, 0.58, 0.35, 1), bold=True, font_size=sp(14))
-        btn_oil = Button(text="Вышка $200", size_hint_x=None, width=dp(106), background_normal="", background_color=(0.55, 0.42, 0.18, 1), bold=True, font_size=sp(13.5))
-        self.btn_air = Button(text="Авиаудар", size_hint_x=None, width=dp(102), background_normal="", background_color=(0.75, 0.28, 0.22, 1), bold=True, font_size=sp(13.5))
-        top_hud.add_widget(self.lbl_money)
-        top_hud.add_widget(btn_all)
-        top_hud.add_widget(btn_oil)
-        top_hud.add_widget(self.btn_air)
-        root.add_widget(top_hud)
+        top_bar.add_widget(self.status_lbl)
+        top_bar.add_widget(diff_btn)
+        top_bar.add_widget(reset_btn)
+        root.add_widget(top_bar)
 
-        self.battle = BattleField(hud_callback=self.update_hud, sound_bank=self.sfx)
-        root.add_widget(self.battle)
+        # Игровое поле
+        self.field = BattleField(hud_callback=self.refresh_hud, sound_bank=self.sfx)
+        root.add_widget(self.field)
 
-        self.lbl_banner = Label(text="", size_hint_y=None, height=dp(0), bold=True, font_size=sp(15.5), color=(1, 1, 1, 1), halign="center")
-        root.add_widget(self.lbl_banner)
+        # Нижняя панель строительства и приказов (2 ряда кнопок)
+        bottom_panel = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(86), padding=dp(3), spacing=dp(3))
+        row1 = BoxLayout(spacing=dp(3))
+        row2 = BoxLayout(spacing=dp(3))
 
-        bot_hud = BoxLayout(size_hint_y=None, height=dp(52), padding=dp(3), spacing=dp(3))
-        for kind, label_txt in [
-            ("infantry", "Пехота\n$60"),
-            ("light_tank", "Л.Танк\n$150"),
-            ("heavy_tank", "Т.Танк\n$280"),
-            ("heli", "Вертолёт\n$240"),
-            ("mlrs", "РСЗО\n$320"),
-        ]:
-            b = Button(text=label_txt, background_normal="", background_color=(0.22, 0.34, 0.48, 1), bold=True, font_size=sp(12), halign="center")
-            b.bind(on_release=lambda inst, k=kind: self.battle.spawn_unit("player", k))
-            bot_hud.add_widget(b)
+        for kind in ("infantry", "light_tank", "heavy_tank", "heli", "mlrs"):
+            sp_info = UNIT_SPECS[kind]
+            btn = Button(text=f"{sp_info['name']}\n${sp_info['cost']}", font_size=sp(10.5), halign="center")
+            btn.bind(on_release=lambda _, k=kind: self.field.spawn_unit("player", k))
+            row1.add_widget(btn)
 
-        self.btn_turret = Button(text="Турель\n$180", background_normal="", background_color=(0.22, 0.34, 0.48, 1), bold=True, font_size=sp(12), halign="center")
-        self.btn_turret.bind(on_release=lambda *_: self.battle.toggle_turret_placement())
-        bot_hud.add_widget(self.btn_turret)
+        btn_turret = Button(text=f"Турель\n${UNIT_SPECS['turret']['cost']}", font_size=sp(10.5), halign="center")
+        btn_turret.bind(on_release=lambda *_: self.field.toggle_turret_placement())
 
-        self.btn_mission.bind(on_release=lambda *_: self.battle.next_mission())
-        self.btn_diff.bind(on_release=lambda *_: (self.battle.cycle_difficulty(), self.update_hud()))
-        self.btn_snd.bind(on_release=self.toggle_sound)
-        btn_all.bind(on_release=lambda *_: self.battle.select_all_player_units())
-        btn_oil.bind(on_release=lambda *_: self.battle.build_oil_derrick())
-        self.btn_air.bind(on_release=lambda *_: self.battle.toggle_airstrike())
-        root.add_widget(bot_hud)
+        btn_oil = Button(text="Вышка\n$200", font_size=sp(10.5), halign="center")
+        btn_oil.bind(on_release=lambda *_: self.field.build_oil_derrick())
+
+        self.btn_air = Button(text="Авиаудар\nГотов", font_size=sp(10.5), halign="center")
+        self.btn_air.bind(on_release=lambda *_: self.field.toggle_airstrike())
+
+        btn_all = Button(text="Вся\nармия", font_size=sp(10.5), halign="center")
+        btn_all.bind(on_release=lambda *_: self.field.select_all_player_units())
+
+        row2.add_widget(btn_turret)
+        row2.add_widget(btn_oil)
+        row2.add_widget(self.btn_air)
+        row2.add_widget(btn_all)
+
+        bottom_panel.add_widget(row1)
+        bottom_panel.add_widget(row2)
+        root.add_widget(bottom_panel)
+
         return root
 
-    def toggle_sound(self, *_):
-        self.sfx.enabled = not self.sfx.enabled
-        self.btn_snd.text = "Звук: ВКЛ" if self.sfx.enabled else "Звук: ВЫКЛ"
-        self.btn_snd.background_color = (0.20, 0.52, 0.34, 1) if self.sfx.enabled else (0.45, 0.30, 0.30, 1)
+    def on_diff(self, *_):
+        self.field.cycle_difficulty()
+        self.refresh_hud()
 
-    def update_hud(self):
-        b = self.battle
-        self.lbl_money.text = f"${b.player_money}"
-        self.btn_mission.text = f"Миссия {MISSIONS[b.mission_idx]['name']}"
-        self.btn_diff.text = b.difficulty
+    def refresh_hud(self):
+        m_name = MISSIONS[self.field.mission_idx]["name"]
+        p_hq = self.field.get_hq("player")
+        e_hq = self.field.get_hq("enemy")
+        p_hp = int(p_hq.hp) if p_hq else 0
+        e_hp = int(e_hq.hp) if e_hq else 0
 
-        if b.placing_turret:
-            self.btn_turret.text = "Точка..."
-            self.btn_turret.background_color = (0.85, 0.48, 0.12, 1)
+        if self.field.game_over:
+            self.status_lbl.text = self.field.game_over
+        elif self.field.placing_turret:
+            self.status_lbl.text = "Нажмите на поле, чтобы поставить турель"
+        elif self.field.aiming_airstrike:
+            self.status_lbl.text = "Нажмите на цель для АВИАУДАРА!"
         else:
-            self.btn_turret.text = "Турель\n$180"
-            self.btn_turret.background_color = (0.22, 0.34, 0.48, 1)
+            self.status_lbl.text = f"${self.field.player_money} | {m_name} ({self.field.difficulty}) | Штаб: {p_hp} / Враг: {e_hp}"
 
-        if b.aiming_airstrike:
-            self.btn_air.text = "Цель!.."
-            self.btn_air.background_color = (0.95, 0.55, 0.10, 1)
-        elif b.airstrike_cd > 0:
-            self.btn_air.text = f"Авиа {int(b.airstrike_cd)}с"
-            self.btn_air.background_color = (0.35, 0.38, 0.42, 1)
+        if self.field.airstrike_cd > 0:
+            self.btn_air.text = f"Авиаудар\n{int(self.field.airstrike_cd)}с"
         else:
-            self.btn_air.text = "Авиаудар"
-            self.btn_air.background_color = (0.78, 0.24, 0.20, 1)
+            self.btn_air.text = "Авиаудар\nГОТОВ"
 
-        if b.game_over:
-            self.lbl_banner.text = b.game_over
-            self.lbl_banner.height = dp(54)
-        else:
-            self.lbl_banner.text = ""
-            self.lbl_banner.height = dp(0)
 
 if __name__ == "__main__":
-    ArtOfWarApp().run()
+    RTSGameApp().run()
     
