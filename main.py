@@ -146,7 +146,7 @@ class Entity:
             self.splash = spec["splash"]
 
         self.hp = self.max_hp
-        class BattleField(Widget):
+class BattleField(Widget):
     def __init__(self, hud_callback, sound_bank, **kwargs):
         super().__init__(**kwargs)
         self.hud_callback = hud_callback
