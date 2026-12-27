@@ -26,9 +26,9 @@ UNIT_SPECS = {
 }
 
 MISSIONS = [
-    {"id": 1, "name": "1: Плацдарм", "river": False, "enemy_turrets": 1, "enemy_hq_hp": 1200, "start_money": 380},
-    {"id": 2, "name": "2: Речной рубеж", "river": True, "enemy_turrets": 3, "enemy_hq_hp": 1500, "start_money": 450},
-    {"id": 3, "name": "3: Цитадель", "river": True, "enemy_turrets": 5, "enemy_hq_hp": 2000, "start_money": 550},
+    {"id": 1, "name": "1: Плацдарм", "river": False, "enemy_turrets": 1, "enemy_hq_hp": 1300, "start_money": 400},
+    {"id": 2, "name": "2: Речной рубеж", "river": True, "enemy_turrets": 3, "enemy_hq_hp": 1600, "start_money": 480},
+    {"id": 3, "name": "3: Цитадель", "river": True, "enemy_turrets": 5, "enemy_hq_hp": 2100, "start_money": 580},
 ]
 
 DIFFICULTIES = {
@@ -36,7 +36,6 @@ DIFFICULTIES = {
     "Средний": {"ai_cd": (2.6, 4.0), "enemy_income": 22},
     "Тяжёлый": {"ai_cd": (1.8, 2.9), "enemy_income": 30},
 }
-
 
 class SoundBank:
     def __init__(self, cache_dir):
@@ -97,7 +96,6 @@ class SoundBank:
             except Exception:
                 pass
 
-
 class Entity:
     def __init__(self, team, kind, x, y, is_building=False, custom_hp=None):
         self.team = team
@@ -117,24 +115,48 @@ class Entity:
         self.recoil = 0.0
         self.smoke_timer = 0.0
         self.track_timer = 0.0
+        self.repair_glow = 0.0
+        self.kills = 0
+        self.rank = 0
         self.is_air = False
         self.splash = 0
 
         if is_building:
             if kind == "hq":
-                self.max_hp = custom_hp or 1200
-                self.radius = 34
+                self.max_hp = custom_hp or 1300
+                self.radius = 32
                 self.range = 175
                 self.dmg = 18
                 self.cd = 1.2
-                self.vision = 240
-            elif kind == "derrick":
-                self.max_hp = 450
+                self.vision = 245
+            elif kind == "barracks":
+                self.max_hp = 650
                 self.radius = 22
                 self.range = 0
                 self.dmg = 0
                 self.cd = 0
-                self.vision = 170
+                self.vision = 180
+            elif kind == "factory":
+                self.max_hp = 800
+                self.radius = 24
+                self.range = 0
+                self.dmg = 0
+                self.cd = 0
+                self.vision = 180
+            elif kind == "solar":
+                self.max_hp = 420
+                self.radius = 19
+                self.range = 0
+                self.dmg = 0
+                self.cd = 0
+                self.vision = 165
+            elif kind == "derrick":
+                self.max_hp = 480
+                self.radius = 21
+                self.range = 0
+                self.dmg = 0
+                self.cd = 0
+                self.vision = 175
         else:
             spec = UNIT_SPECS[kind]
             self.max_hp = custom_hp or spec["hp"]
@@ -148,7 +170,17 @@ class Entity:
             self.splash = spec["splash"]
 
         self.hp = self.max_hp
-        
+
+    def add_kill(self):
+        if self.is_building:
+            return
+        self.kills += 1
+        new_rank = min(3, self.kills // 2)
+        if new_rank > self.rank:
+            self.rank = new_rank
+            self.max_hp = int(self.max_hp * 1.15)
+            self.hp = min(self.max_hp, self.hp + int(self.max_hp * 0.25))
+            
 class BattleField(Widget):
     def __init__(self, hud_callback, sound_bank, **kwargs):
         super().__init__(**kwargs)
@@ -165,13 +197,13 @@ class BattleField(Widget):
         self.decor_props = []
         self.oil_spots = []
         self.explored_zones = []
-        self.player_money = 380
-        self.enemy_money = 380
+        self.player_money = 400
+        self.enemy_money = 400
         self.income_timer = 0.0
         self.ai_timer = 2.2
         self.airstrike_cd = 0.0
         self.anim_phase = 0.0
-        self.placing_turret = False
+        self.placing_mode = None
         self.aiming_airstrike = False
         self.drag_start = None
         self.drag_current = None
@@ -209,40 +241,54 @@ class BattleField(Widget):
         self.enemy_money = m["start_money"]
         self.airstrike_cd = 15.0
         self.game_over = None
-        self.placing_turret = False
+        self.placing_mode = None
         self.aiming_airstrike = False
         self.drag_start = None
         self.drag_current = None
 
         w, h = self.width, self.height
         self.oil_spots = [
-            (self.x + w * 0.22, self.y + h * 0.22),
-            (self.x + w * 0.78, self.y + h * 0.25),
-            (self.x + w * 0.22, self.y + h * 0.76),
-            (self.x + w * 0.78, self.y + h * 0.74),
+            (self.x + w * 0.20, self.y + h * 0.24),
+            (self.x + w * 0.80, self.y + h * 0.26),
+            (self.x + w * 0.20, self.y + h * 0.74),
+            (self.x + w * 0.80, self.y + h * 0.72),
         ]
 
-        for _ in range(34):
+        for _ in range(36):
             dx = random.uniform(self.x + dp(16), self.right - dp(16))
-            dy = random.uniform(self.y + dp(95), self.top - dp(95))
-            if abs(dx - self.center_x) < dp(38):
+            dy = random.uniform(self.y + dp(105), self.top - dp(105))
+            if abs(dx - self.center_x) < dp(42):
                 continue
-            if m["river"] and abs(dy - self.center_y) < dp(36):
+            if m["river"] and abs(dy - self.center_y) < dp(38):
+                continue
+            if dx < self.x + dp(105) and dy > self.top - dp(105):
                 continue
             kind = "tree" if random.random() < 0.74 else "rock"
-            rad = random.uniform(dp(8), dp(15)) if kind == "tree" else random.uniform(dp(5), dp(9))
+            rad = random.uniform(dp(8), dp(14)) if kind == "tree" else random.uniform(dp(5), dp(9))
             self.decor_props.append((kind, dx, dy, rad))
 
-        self.entities.append(Entity("player", "hq", self.center_x, self.y + dp(60), is_building=True, custom_hp=1300))
-        self.entities.append(Entity("enemy", "hq", self.center_x, self.top - dp(60), is_building=True, custom_hp=m["enemy_hq_hp"]))
-        self.entities.append(Entity("player", "light_tank", self.center_x - dp(35), self.y + dp(125)))
-        self.entities.append(Entity("player", "infantry", self.center_x + dp(15), self.y + dp(125)))
-        self.entities.append(Entity("player", "infantry", self.center_x + dp(40), self.y + dp(125)))
-        self.entities.append(Entity("enemy", "light_tank", self.center_x, self.top - dp(125)))
-        self.entities.append(Entity("enemy", "infantry", self.center_x - dp(35), self.top - dp(125)))
+        # База игрока в стиле Anarchy 2087 (Штаб, Казарма, Военный завод, 1 Солнечная станция)
+        self.entities.append(Entity("player", "hq", self.center_x, self.y + dp(56), is_building=True, custom_hp=1350))
+        self.entities.append(Entity("player", "barracks", self.center_x - dp(68), self.y + dp(50), is_building=True))
+        self.entities.append(Entity("player", "factory", self.center_x + dp(68), self.y + dp(50), is_building=True))
+        self.entities.append(Entity("player", "solar", self.center_x - dp(122), self.y + dp(46), is_building=True))
+
+        # База врага
+        self.entities.append(Entity("enemy", "hq", self.center_x, self.top - dp(56), is_building=True, custom_hp=m["enemy_hq_hp"]))
+        self.entities.append(Entity("enemy", "barracks", self.center_x - dp(68), self.top - dp(50), is_building=True))
+        self.entities.append(Entity("enemy", "factory", self.center_x + dp(68), self.top - dp(50), is_building=True))
+        self.entities.append(Entity("enemy", "solar", self.center_x + dp(122), self.top - dp(46), is_building=True))
+
+        # Стартовые отряды
+        self.entities.append(Entity("player", "light_tank", self.center_x + dp(55), self.y + dp(105)))
+        self.entities.append(Entity("player", "infantry", self.center_x - dp(55), self.y + dp(105)))
+        self.entities.append(Entity("player", "infantry", self.center_x - dp(32), self.y + dp(105)))
+        self.entities.append(Entity("enemy", "light_tank", self.center_x, self.top - dp(115)))
+        self.entities.append(Entity("enemy", "infantry", self.center_x - dp(40), self.top - dp(115)))
+
         turret_positions = [
-            (self.center_x - dp(75), self.top - dp(115)),
-            (self.center_x + dp(75), self.top - dp(115)),
+            (self.center_x - dp(80), self.top - dp(110)),
+            (self.center_x + dp(80), self.top - dp(110)),
             (self.x + w * 0.25, self.center_y + dp(55)),
             (self.x + w * 0.75, self.center_y + dp(55)),
             (self.center_x, self.top - dp(145)),
@@ -262,6 +308,15 @@ class BattleField(Widget):
             return True
         return False
 
+    def get_building(self, team, kind):
+        for e in self.entities:
+            if e.team == team and e.is_building and e.kind == kind:
+                return e
+        return None
+
+    def get_hq(self, team):
+        return self.get_building(team, "hq")
+
     def spawn_unit(self, team, kind):
         if self.game_over:
             return False
@@ -269,12 +324,16 @@ class BattleField(Widget):
         if team == "player":
             if self.player_money < spec["cost"]:
                 return False
-            self.player_money -= spec["cost"]
             hq = self.get_hq("player")
             if not hq:
                 return False
-            sx = max(self.x + dp(25), min(self.right - dp(25), hq.x + random.uniform(-dp(55), dp(55))))
-            u = Entity("player", kind, sx, hq.y + dp(54))
+            if kind == "infantry":
+                anchor = self.get_building("player", "barracks") or hq
+            else:
+                anchor = self.get_building("player", "factory") or hq
+            self.player_money -= spec["cost"]
+            sx = max(self.x + dp(22), min(self.right - dp(22), anchor.x + random.uniform(-dp(24), dp(24))))
+            u = Entity("player", kind, sx, anchor.y + dp(46))
             u.selected = True
             self.entities.append(u)
             self.sfx.play("click")
@@ -282,28 +341,30 @@ class BattleField(Widget):
         else:
             if self.enemy_money < spec["cost"]:
                 return False
-            self.enemy_money -= spec["cost"]
             hq = self.get_hq("enemy")
             if not hq:
                 return False
-            sx = max(self.x + dp(25), min(self.right - dp(25), hq.x + random.uniform(-dp(55), dp(55))))
-            self.entities.append(Entity("enemy", kind, sx, hq.y - dp(54)))
+            anchor = (self.get_building("enemy", "barracks") if kind == "infantry" else self.get_building("enemy", "factory")) or hq
+            self.enemy_money -= spec["cost"]
+            sx = max(self.x + dp(22), min(self.right - dp(22), anchor.x + random.uniform(-dp(24), dp(24))))
+            self.entities.append(Entity("enemy", kind, sx, anchor.y - dp(46)))
             return True
 
-    def toggle_turret_placement(self):
+    def toggle_build_mode(self, mode):
         if self.game_over:
             return
         self.aiming_airstrike = False
-        if self.placing_turret:
-            self.placing_turret = False
-        elif self.player_money >= UNIT_SPECS["turret"]["cost"]:
-            self.placing_turret = True
+        cost = UNIT_SPECS["turret"]["cost"] if mode == "turret" else 160
+        if self.placing_mode == mode:
+            self.placing_mode = None
+        elif self.player_money >= cost:
+            self.placing_mode = mode
             self.sfx.play("click")
 
     def toggle_airstrike(self):
         if self.game_over or self.airstrike_cd > 0:
             return
-        self.placing_turret = False
+        self.placing_mode = None
         self.aiming_airstrike = not self.aiming_airstrike
         self.sfx.play("click")
 
@@ -337,18 +398,12 @@ class BattleField(Widget):
         return False
 
     def select_all_player_units(self):
-        self.placing_turret = False
+        self.placing_mode = None
         self.aiming_airstrike = False
         for e in self.entities:
             if e.team == "player" and not e.is_building and e.kind != "turret":
                 e.selected = True
         self.sfx.play("click")
-
-    def get_hq(self, team):
-        for e in self.entities:
-            if e.team == team and e.is_building and e.kind == "hq":
-                return e
-        return None
 
     def is_visible_to_player(self, x, y):
         return any(e.team == "player" and math.hypot(e.x - x, e.y - y) <= e.vision for e in self.entities)
@@ -365,18 +420,22 @@ class BattleField(Widget):
             self.trigger_airstrike(tx, ty)
             return True
 
-        if self.placing_turret:
-            cost = UNIT_SPECS["turret"]["cost"]
+        if self.placing_mode:
+            is_turret = (self.placing_mode == "turret")
+            cost = UNIT_SPECS["turret"]["cost"] if is_turret else 160
             if self.player_money >= cost and not self.is_blocked_by_river(tx, ty):
                 if not any(math.hypot(e.x - tx, e.y - ty) < e.radius + dp(18) for e in self.entities):
                     self.player_money -= cost
                     px = max(self.x + dp(22), min(self.right - dp(22), tx))
                     py = max(self.y + dp(22), min(self.top - dp(22), ty))
-                    self.entities.append(Entity("player", "turret", px, py))
-                    self.placing_turret = False
+                    if is_turret:
+                        self.entities.append(Entity("player", "turret", px, py))
+                    else:
+                        self.entities.append(Entity("player", "solar", px, py, is_building=True))
+                    self.placing_mode = None
                     self.sfx.play("click")
             else:
-                self.placing_turret = False
+                self.placing_mode = None
             return True
 
         self.drag_start = (tx, ty)
@@ -491,13 +550,28 @@ class BattleField(Widget):
                 if not any(math.hypot(zx - e.x, zy - e.y) < dp(45) for zx, zy, _ in self.explored_zones):
                     self.explored_zones.append((e.x, e.y, e.vision))
 
+        # Доход с учётом нефтяных вышек и солнечных электростанций (Anarchy 2087)
         self.income_timer += dt
         if self.income_timer >= 1.0:
             self.income_timer = 0.0
             p_derricks = sum(1 for e in self.entities if e.team == "player" and e.kind == "derrick")
+            p_solars = sum(1 for e in self.entities if e.team == "player" and e.kind == "solar")
             e_derricks = sum(1 for e in self.entities if e.team == "enemy" and e.kind == "derrick")
-            self.player_money += 16 + p_derricks * 14
-            self.enemy_money += DIFFICULTIES[self.difficulty]["enemy_income"] + e_derricks * 14
+            e_solars = sum(1 for e in self.entities if e.team == "enemy" and e.kind == "solar")
+            self.player_money += 14 + p_derricks * 15 + p_solars * 10
+            self.enemy_money += DIFFICULTIES[self.difficulty]["enemy_income"] + e_derricks * 15 + e_solars * 10
+
+            # Полевой ремонт техники возле штаба и военного завода
+            for team in ("player", "enemy"):
+                hq = self.get_hq(team)
+                fac = self.get_building(team, "factory")
+                for u in self.entities:
+                    if u.team == team and not u.is_building and u.kind != "turret" and u.hp < u.max_hp:
+                        near_hq = hq and math.hypot(u.x - hq.x, u.y - hq.y) < dp(88)
+                        near_fac = fac and math.hypot(u.x - fac.x, u.y - fac.y) < dp(75)
+                        if near_hq or near_fac:
+                            u.hp = min(u.max_hp, u.hp + max(6, int(u.max_hp * 0.08)))
+                            u.repair_glow = 0.6
 
         self.ai_timer -= dt
         if self.ai_timer <= 0:
@@ -517,6 +591,8 @@ class BattleField(Widget):
                 e.muzzle_flash = max(0.0, e.muzzle_flash - dt)
             if e.recoil > 0:
                 e.recoil = max(0.0, e.recoil - dt * 18.0)
+            if e.repair_glow > 0:
+                e.repair_glow = max(0.0, e.repair_glow - dt)
             if e.kind == "heli":
                 e.rotor_angle = (e.rotor_angle + dt * 950.0) % 360.0
 
@@ -544,7 +620,8 @@ class BattleField(Widget):
                 if d <= e.range:
                     e.angle = math.degrees(math.atan2(target.y - e.y, target.x - e.x))
                     if e.cooldown <= 0:
-                        e.cooldown = e.cd
+                        vet_mult = 1.0 + 0.25 * e.rank
+                        e.cooldown = e.cd / (1.0 + 0.15 * e.rank)
                         e.muzzle_flash = 0.09
                         e.recoil = dp(4.5)
                         proj_kind = "bullet"
@@ -559,8 +636,8 @@ class BattleField(Widget):
                         self.projectiles.append({
                             "x": e.x, "y": e.y,
                             "tx": target.x, "ty": target.y,
-                            "target": target, "team": e.team,
-                            "dmg": e.dmg, "splash": e.splash,
+                            "target": target, "shooter": e, "team": e.team,
+                            "dmg": int(e.dmg * vet_mult), "splash": e.splash,
                             "speed": dp(340) if proj_kind == "bullet" else dp(260),
                             "kind": proj_kind,
                         })
@@ -585,6 +662,7 @@ class BattleField(Widget):
             step = p["speed"] * dt
             if dist <= step:
                 hx, hy = p["tx"], p["ty"]
+                shooter = p.get("shooter")
                 if p["splash"] > 0:
                     self.explosions.append([hx, hy, dp(p["splash"]), 0.38])
                     self.sfx.play("boom")
@@ -597,6 +675,8 @@ class BattleField(Widget):
                             other.hp -= p["dmg"]
                             if other.hp <= 0 and other in self.entities:
                                 self.entities.remove(other)
+                                if shooter and shooter in self.entities:
+                                    shooter.add_kill()
                 else:
                     if p["target"] in self.entities:
                         p["target"].hp -= p["dmg"]
@@ -605,6 +685,8 @@ class BattleField(Widget):
                             self.explosions.append([hx, hy, dp(24), 0.38])
                             self.sfx.play("boom")
                             self.entities.remove(p["target"])
+                            if shooter and shooter in self.entities:
+                                shooter.add_kill()
                 self.projectiles.remove(p)
             else:
                 p["x"] += (dx / max(1e-5, dist)) * step
@@ -638,10 +720,44 @@ class BattleField(Widget):
         if self.hud_callback:
             self.hud_callback()
             
+    def draw_minimap(self):
+        mw, mh = dp(86), dp(96)
+        mx, my = self.x + dp(8), self.top - mh - dp(8)
+        Color(0.05, 0.08, 0.05, 0.85)
+        Rectangle(pos=(mx, my), size=(mw, mh))
+        Color(0.35, 0.75, 0.35, 0.85)
+        Line(rectangle=(mx, my, mw, mh), width=1.3)
+
+        if MISSIONS[self.mission_idx]["river"]:
+            Color(0.15, 0.45, 0.75, 0.85)
+            Rectangle(pos=(mx + 2, my + mh * 0.46), size=(mw - 4, mh * 0.08))
+
+        sw = max(1.0, self.width)
+        sh = max(1.0, self.height)
+        for ox, oy in self.oil_spots:
+            px = mx + ((ox - self.x) / sw) * mw
+            py = my + ((oy - self.y) / sh) * mh
+            Color(0.85, 0.70, 0.20, 0.9)
+            Ellipse(pos=(px - 1.5, py - 1.5), size=(3, 3))
+
+        for e in self.entities:
+            if e.team == "enemy" and not self.is_visible_to_player(e.x, e.y):
+                continue
+            px = mx + ((e.x - self.x) / sw) * mw
+            py = my + ((e.y - self.y) / sh) * mh
+            sz = dp(4.2) if e.is_building else dp(2.6)
+            Color(0.25, 0.75, 1.0, 1) if e.team == "player" else Color(1.0, 0.30, 0.25, 1)
+            Rectangle(pos=(px - sz * 0.5, py - sz * 0.5), size=(sz, sz))
+
+        # Луч сканера радара
+        rad_a = self.anim_phase * 0.9
+        cx, cy = mx + mw * 0.5, my + mh * 0.5
+        Color(0.25, 1.0, 0.35, 0.45)
+        Line(points=[cx, cy, cx + math.cos(rad_a) * mw * 0.45, cy + math.sin(rad_a) * mh * 0.45], width=1.1)
+
     def draw_scene(self):
         self.canvas.clear()
         with self.canvas:
-            # Трава и тактическая сетка
             Color(0.13, 0.20, 0.13, 1)
             Rectangle(pos=self.pos, size=self.size)
 
@@ -656,7 +772,11 @@ class BattleField(Widget):
                 Line(points=[self.x, gy, self.right, gy], width=1)
                 gy += step
 
-            # Грунтовые дороги через карту и мосты
+            # Бетонные площадки баз и дороги
+            Color(0.20, 0.21, 0.19, 0.70)
+            Rectangle(pos=(self.center_x - dp(142), self.y + dp(24)), size=(dp(284), dp(68)))
+            Rectangle(pos=(self.center_x - dp(142), self.top - dp(92)), size=(dp(284), dp(68)))
+
             Color(0.24, 0.21, 0.16, 0.85)
             road_w = dp(26)
             Rectangle(pos=(self.center_x - road_w * 0.5, self.y + dp(55)), size=(road_w, self.height - dp(110)))
@@ -666,7 +786,6 @@ class BattleField(Widget):
                 Rectangle(pos=(b1 - road_w * 0.4, self.y + dp(95)), size=(road_w * 0.8, self.height - dp(190)))
                 Rectangle(pos=(b2 - road_w * 0.4, self.y + dp(95)), size=(road_w * 0.8, self.height - dp(190)))
 
-            # Следы гусениц
             for tx, ty, tang, tlife in self.tracks:
                 Color(0.10, 0.14, 0.09, min(0.45, tlife * 0.12))
                 PushMatrix()
@@ -675,12 +794,10 @@ class BattleField(Widget):
                 Rectangle(pos=(tx - dp(4), ty + dp(3.8)), size=(dp(8), dp(2.2)))
                 PopMatrix()
 
-            # Воронки от взрывов
             for cx, cy, cr in self.craters:
                 Color(0.08, 0.08, 0.07, 0.72)
                 Ellipse(pos=(cx - cr, cy - cr), size=(cr * 2, cr * 2))
 
-            # Нефтяные пятна с блеском
             pulse = 1.0 + 0.08 * math.sin(self.anim_phase * 1.5)
             for ox, oy in self.oil_spots:
                 Color(0.04, 0.04, 0.06, 0.90)
@@ -688,11 +805,10 @@ class BattleField(Widget):
                 Color(0.28, 0.24, 0.36, 0.50)
                 Ellipse(pos=(ox - dp(9), oy - dp(5)), size=(dp(18), dp(10)))
 
-            # Река с берегами и мостами
             if MISSIONS[self.mission_idx]["river"]:
                 ry = self.center_y - dp(20)
-                Color(0.26, 0.22, 0.15, 1)
-                Rectangle(pos=(self.x, ry - dp(4)), size=(self.width, dp(48)))
+                Color(0.32, 0.27, 0.17, 1)
+                Rectangle(pos=(self.x, ry - dp(5)), size=(self.width, dp(50)))
                 Color(0.10, 0.34, 0.56, 1)
                 Rectangle(pos=(self.x, ry), size=(self.width, dp(40)))
                 Color(0.25, 0.55, 0.78, 0.55)
@@ -708,7 +824,6 @@ class BattleField(Widget):
                     for plank in range(-22, 26, 8):
                         Line(points=[bx + dp(plank), ry - dp(3), bx + dp(plank), ry + dp(43)], width=1.0)
 
-            # Деревья (многослойные) и валуны
             for kind, dx, dy, rad in self.decor_props:
                 if kind == "tree":
                     Color(0.06, 0.10, 0.06, 0.60)
@@ -725,7 +840,6 @@ class BattleField(Widget):
                     Color(0.42, 0.43, 0.45, 0.8)
                     Ellipse(pos=(dx - rad * 0.65, dy - rad * 0.45), size=(rad * 1.2, rad * 0.95))
 
-            # Юниты и здания
             for e in self.entities:
                 if e.team == "enemy" and not self.is_visible_to_player(e.x, e.y):
                     continue
@@ -736,12 +850,21 @@ class BattleField(Widget):
                 dark_col = (0.11, 0.30, 0.52, 1) if is_p else (0.52, 0.13, 0.11, 1)
                 light_col = (0.45, 0.75, 1.0, 1) if is_p else (1.0, 0.50, 0.45, 1)
 
+                # Угловые тактические скобки выделения (Anarchy 2087)
                 if e.selected:
-                    Color(0.2, 1.0, 0.3, 0.85)
-                    Line(circle=(e.x, e.y, r + dp(5)), width=1.6)
+                    Color(0.2, 1.0, 0.3, 0.95)
+                    sr = r + dp(5)
+                    cl = dp(5)
+                    for sx_m, sy_m in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                        cx_p, cy_p = e.x + sx_m * sr, e.y + sy_m * sr
+                        Line(points=[cx_p - sx_m * cl, cy_p, cx_p, cy_p, cx_p, cy_p - sy_m * cl], width=1.6)
                     if e.has_move_order:
                         Color(0.2, 1.0, 0.3, 0.45)
                         Line(points=[e.x, e.y, e.target_x, e.target_y], width=1.1)
+
+                if e.repair_glow > 0:
+                    Color(0.2, 1.0, 0.45, e.repair_glow)
+                    Line(circle=(e.x, e.y, r + dp(7)), width=2.0)
 
                 shadow_off = dp(10) if e.is_air else dp(3)
                 Color(0, 0, 0, 0.40)
@@ -749,26 +872,46 @@ class BattleField(Widget):
 
                 if e.is_building:
                     if e.kind == "hq":
-                        # Бетонное основание и угловые бастионы
                         Color(0.24, 0.25, 0.26, 1)
-                        Rectangle(pos=(e.x - r * 1.1, e.y - r * 1.1), size=(r * 2.2, r * 2.2))
+                        Rectangle(pos=(e.x - r * 1.08, e.y - r * 1.08), size=(r * 2.16, r * 2.16))
                         Color(*dark_col)
-                        Rectangle(pos=(e.x - r * 0.92, e.y - r * 0.92), size=(r * 1.84, r * 1.84))
+                        Rectangle(pos=(e.x - r * 0.90, e.y - r * 0.90), size=(r * 1.80, r * 1.80))
                         Color(*base_col)
-                        Rectangle(pos=(e.x - r * 0.72, e.y - r * 0.72), size=(r * 1.44, r * 1.44))
-                        # Вертолётная площадка и вращающийся радар
+                        Rectangle(pos=(e.x - r * 0.70, e.y - r * 0.70), size=(r * 1.40, r * 1.40))
                         Color(0.95, 0.85, 0.25, 0.9)
-                        Line(circle=(e.x, e.y, dp(11)), width=1.5)
+                        Line(circle=(e.x, e.y, dp(10)), width=1.5)
                         PushMatrix()
                         Rotate(angle=math.degrees(self.anim_phase * 0.8), origin=(e.x, e.y))
-                        Line(points=[e.x - dp(9), e.y, e.x + dp(9), e.y], width=2.2)
+                        Line(points=[e.x - dp(8), e.y, e.x + dp(8), e.y], width=2.2)
                         PopMatrix()
+                    elif e.kind == "barracks":
+                        Color(*dark_col)
+                        Rectangle(pos=(e.x - r, e.y - r * 0.8), size=(r * 2, r * 1.6))
+                        Color(0.68, 0.24, 0.20, 1) if is_p else Color(0.55, 0.18, 0.18, 1)
+                        Rectangle(pos=(e.x - r * 0.82, e.y - r * 0.62), size=(r * 1.64, r * 1.24))
+                        Color(0.18, 0.18, 0.18, 0.85)
+                        Line(points=[e.x - r * 0.7, e.y, e.x + r * 0.7, e.y], width=1.5)
+                    elif e.kind == "factory":
+                        Color(0.26, 0.27, 0.29, 1)
+                        Rectangle(pos=(e.x - r, e.y - r * 0.85), size=(r * 2, r * 1.7))
+                        Color(*base_col)
+                        Rectangle(pos=(e.x - r * 0.82, e.y - r * 0.65), size=(r * 1.64, r * 1.3))
+                        Color(0.95, 0.78, 0.20, 0.9)
+                        Line(rectangle=(e.x - r * 0.55, e.y - r * 0.45, r * 1.1, r * 0.9), width=1.3)
+                    elif e.kind == "solar":
+                        # Солнечная электростанция с синими фотопанелями (Anarchy 2087)
+                        Color(0.25, 0.26, 0.28, 1)
+                        Rectangle(pos=(e.x - r, e.y - r * 0.85), size=(r * 2, r * 1.7))
+                        Color(0.12, 0.48, 0.88, 1)
+                        Rectangle(pos=(e.x - r * 0.84, e.y - r * 0.68), size=(r * 1.68, r * 1.36))
+                        Color(0.75, 0.88, 1.0, 0.85)
+                        Line(points=[e.x, e.y - r * 0.68, e.x, e.y + r * 0.68], width=1.2)
+                        Line(points=[e.x - r * 0.84, e.y, e.x + r * 0.84, e.y], width=1.2)
                     elif e.kind == "derrick":
                         Color(0.22, 0.22, 0.25, 1)
                         Rectangle(pos=(e.x - r * 0.85, e.y - r * 0.85), size=(r * 1.7, r * 1.7))
                         Color(*base_col)
                         Line(points=[e.x - r, e.y - r, e.x, e.y + r, e.x + r, e.y - r], width=2.2)
-                        Line(points=[e.x - r * 0.5, e.y, e.x + r * 0.5, e.y], width=1.8)
                         pump_y = e.y + math.sin(self.anim_phase * 2.0) * dp(5)
                         Color(0.95, 0.80, 0.25, 1)
                         Line(points=[e.x - dp(9), pump_y, e.x + dp(9), e.y * 2 - pump_y], width=2.6)
@@ -790,7 +933,6 @@ class BattleField(Widget):
                         Rectangle(pos=(e.x - r * 0.92, e.y - r * 0.66), size=(r * 1.84, r * 1.32))
                         Color(*light_col)
                         Rectangle(pos=(e.x - r * 0.75, e.y - r * 0.48), size=(r * 1.45, r * 0.96))
-                        # Ствол с откатом при выстреле
                         barrel_len = r * 1.50 - e.recoil
                         Color(0.18, 0.19, 0.18, 1)
                         Line(points=[e.x, e.y, e.x + barrel_len, e.y], width=3.4 if e.kind == "heavy_tank" else 2.4)
@@ -847,7 +989,14 @@ class BattleField(Widget):
                     Color(0.2, 0.9, 0.2, 1) if ratio > 0.45 else Color(0.95, 0.25, 0.2, 1)
                     Rectangle(pos=(e.x - r, e.y + r + dp(4)), size=(bw * ratio, bh))
 
-            # Снаряды
+                # Золотые звёзды ветеранства (Generals)
+                if e.rank > 0:
+                    Color(1.0, 0.85, 0.15, 1)
+                    for rk in range(e.rank):
+                        sx_r = e.x - dp(4) * (e.rank - 1) + rk * dp(8)
+                        sy_r = e.y + r + dp(10)
+                        Ellipse(pos=(sx_r - dp(2.2), sy_r - dp(2.2)), size=(dp(4.4), dp(4.4)))
+
             for p in self.projectiles:
                 if p["kind"] == "rocket":
                     Color(1.0, 0.55, 0.15, 1)
@@ -859,7 +1008,6 @@ class BattleField(Widget):
                     Color(1.0, 1.0, 0.75, 1)
                     Ellipse(pos=(p["x"] - dp(1.8), p["y"] - dp(1.8)), size=(dp(3.6), dp(3.6)))
 
-            # Дым и взрывы
             for sm in self.smoke_puffs:
                 alpha = max(0.0, sm[3])
                 Color(0.22, 0.22, 0.22, alpha * 0.65)
@@ -879,31 +1027,31 @@ class BattleField(Widget):
                 Color(0.25, 1.0, 0.35, 0.9)
                 Line(rectangle=(min(sx, cx), min(sy, cy), abs(cx - sx), abs(cy - sy)), width=1.5)
 
-            if self.placing_turret:
+            if self.placing_mode:
                 Color(0.2, 0.85, 1.0, 0.22)
                 Rectangle(pos=self.pos, size=self.size)
             elif self.aiming_airstrike:
                 Color(1.0, 0.25, 0.2, 0.22)
                 Rectangle(pos=self.pos, size=self.size)
 
+            self.draw_minimap()
 
 class RTSGameApp(App):
     def build(self):
-        self.title = "Art of War 4.1"
+        self.title = "Art of War 5.0"
         self.sfx = SoundBank(os.path.join(self.user_data_dir, "sfx_cache"))
 
-        # Безопасные отступы сверху и снизу под системные панели Android
         root = BoxLayout(orientation="vertical", padding=(0, dp(32), 0, dp(48)))
 
         top_bar = BoxLayout(size_hint_y=None, height=dp(42), padding=(dp(6), dp(2)), spacing=dp(4))
         self.status_lbl = Label(text="Загрузка...", font_size=sp(11.5), halign="left", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        miss_btn = Button(text="Миссия", size_hint_x=None, width=dp(66), font_size=sp(11))
+        miss_btn = Button(text="Миссия", size_hint_x=None, width=dp(64), font_size=sp(11))
         miss_btn.bind(on_release=lambda *_: self.field.next_mission())
-        diff_btn = Button(text="Сложн.", size_hint_x=None, width=dp(66), font_size=sp(11))
+        diff_btn = Button(text="Сложн.", size_hint_x=None, width=dp(64), font_size=sp(11))
         diff_btn.bind(on_release=self.on_diff)
-        reset_btn = Button(text="Сброс", size_hint_x=None, width=dp(60), font_size=sp(11))
+        reset_btn = Button(text="Сброс", size_hint_x=None, width=dp(58), font_size=sp(11))
         reset_btn.bind(on_release=lambda *_: self.field.reset_battle())
 
         top_bar.add_widget(self.status_lbl)
@@ -925,21 +1073,26 @@ class RTSGameApp(App):
             btn.bind(on_release=lambda _, k=kind: self.field.spawn_unit("player", k))
             row1.add_widget(btn)
 
-        btn_turret = Button(text=f"Турель\n${UNIT_SPECS['turret']['cost']}", font_size=sp(10.5), halign="center")
-        btn_turret.bind(on_release=lambda *_: self.field.toggle_turret_placement())
+        btn_turret = Button(text=f"Турель\n${UNIT_SPECS['turret']['cost']}", font_size=sp(10), halign="center")
+        btn_turret.bind(on_release=lambda *_: self.field.toggle_build_mode("turret"))
 
-        btn_oil = Button(text="Вышка\n$200", font_size=sp(10.5), halign="center")
+        btn_solar = Button(text="Станция\n$160", font_size=sp(10), halign="center")
+        btn_solar.bind(on_release=lambda *_: self.field.toggle_build_mode("solar"))
+
+        btn_oil = Button(text="Вышка\n$200", font_size=sp(10), halign="center")
         btn_oil.bind(on_release=lambda *_: self.field.build_oil_derrick())
 
-        self.btn_air = Button(text="Авиаудар\nГотов", font_size=sp(10.5), halign="center")
+        self.btn_air = Button(text="Авиаудар\nГотов", font_size=sp(10), halign="center")
         self.btn_air.bind(on_release=lambda *_: self.field.toggle_airstrike())
 
-        btn_all = Button(text="Вся\nармия", font_size=sp(10.5), halign="center")
+        btn_all = Button(text="Вся\nармия", font_size=sp(10), halign="center")
         btn_all.bind(on_release=lambda *_: self.field.select_all_player_units())
 
         row2.add_widget(btn_turret)
+        row2.add_widget(btn_solar)
         row2.add_widget(btn_oil)
         row2.add_widget(self.btn_air)
+  
         row2.add_widget(btn_all)
 
         bottom_panel.add_widget(row1)
@@ -961,8 +1114,10 @@ class RTSGameApp(App):
 
         if self.field.game_over:
             self.status_lbl.text = self.field.game_over
-        elif self.field.placing_turret:
-            self.status_lbl.text = "Нажмите на поле, чтобы поставить турель"
+        elif self.field.placing_mode == "turret":
+            self.status_lbl.text = "Нажмите на поле: поставить ТУРЕЛЬ"
+        elif self.field.placing_mode == "solar":
+            self.status_lbl.text = "Нажмите на поле: построить СТАНЦИЮ"
         elif self.field.aiming_airstrike:
             self.status_lbl.text = "Нажмите на цель для АВИАУДАРА!"
         else:
@@ -972,7 +1127,6 @@ class RTSGameApp(App):
             self.btn_air.text = f"Авиаудар\n{int(self.field.airstrike_cd)}с"
         else:
             self.btn_air.text = "Авиаудар\nГОТОВ"
-
 
 if __name__ == "__main__":
     RTSGameApp().run()
